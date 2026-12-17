@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Замеры и фото · 0.1</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101921;color:#eff6fa;font:16px 'Segoe UI',sans-serif}
+main{max-width:1280px;margin:auto;padding:3vw}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:26px;margin:0} small,label,p{color:#b4c6d5;line-height:1.55}
+section{display:grid;grid-template-columns:1fr 310px;gap:24px;margin-top:24px}
+aside,article{background:#1b2936;border-radius:16px;padding:20px;min-width:0}
+button,input,a{border:0;border-radius:8px;font:inherit;background:#33495c;color:white;padding:11px 15px;cursor:pointer}
+button:hover,a:hover{filter:brightness(1.15)}
+button:disabled{opacity:.45;cursor:default}
+.primary{background:#65e4c4;color:#082720;font-weight:650}
+input{width:90px;background:#101921}
+label{display:flex;align-items:center;justify-content:space-between;margin:16px 0}
+#frame{position:relative;margin:16px auto;width:fit-content;background:#09121a}
+video{display:block;max-width:100%;max-height:58vh;cursor:crosshair;touch-action:none}
+#box{position:absolute;pointer-events:none;border:2px solid #65e4c4}
+#status{font-size:20px;color:#65e4c4;margin:16px 0}
+#clock{font-size:60px;text-align:center;font-weight:600}
+#shoot{width:100%;margin-top:12px}
+img{max-width:100%;max-height:220px;display:block;margin:12px auto}
+a{display:inline-block;font-size:14px}
+@media(max-width:820px){section{grid-template-columns:1fr}}
+</style>
+<main>
+<header><h1>Замеры и фото <small> / 0.1</small></h1>
+<div class="row"><button id="stop" disabled>Отключить</button><button id="choose" class="primary">Выбрать окно</button></div></header>
+<section>
+<article>
+<div class="row"><strong>Трансляция</strong><button id="reset" disabled>Весь кадр</button></div>
+<div id="frame"><video muted autoplay playsinline></video><div id="box" hidden></div></div>
+<div id="status" role="status">Выберите окно «Наблюдательного поста»</div>
+<p>Выделите область камеры мышью прямо на видео. Оставьте оба окна развёрнутыми или открытыми и следите за движением в кадре.</p>
+<small id="size"></small>
+</article>
+<aside>
+<strong>Тестовая съёмка</strong>
+<label>Таймер, с <input id="timer" type="number" min="1" max="30" value="5"></label>
+<label>Задержка видео, с <input id="delay" inputmode="decimal" value="0" maxlength="4"></label>
+<small>Таймер от 1 до 30 с. Коррекция от 0 до 30 с с шагом 0,1 с. В момент сигнала покажите метку камере.</small>
+<div id="clock">—</div>
+<button id="shoot" class="primary" disabled>Тестовый снимок</button>
+<div id="result" hidden><img alt="Последний снимок"><a id="save">Скачать JPEG повторно</a></div>
+</aside>
+</section>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const video=document.querySelector('video');
+let stream, audio, start, job, lastFrame, callback;
+const full=[0,0,1,1];
+let crop=full;
+try {
+  const prefs=JSON.parse(localStorage.camera01);
+  $('timer').value=prefs.timer;
+  $('delay').value=prefs.delay;
+  crop=prefs.crop;
+} catch {}
+function remember(){
+  try {localStorage.camera01=JSON.stringify({timer:$('timer').value,delay:$('delay').value,crop})} catch {}
+}
+function statusText(message){$('status').textContent=message}
+function controls(){
+  for(const id of ['choose','reset','timer','delay']) $(id).disabled=!!job || (id==='reset'&&!stream);
+  $('stop').disabled=!stream;
+  $('shoot').disabled=!stream||!video.videoWidth||!!start;
+  $('shoot').textContent=job?'Отменить съёмку':'Тестовый снимок';
+}
+function pixels(){
+  return crop.map((v,i)=>Math.round(v*(i%2?video.videoHeight:video.videoWidth)));
+}
+function render(){
+  const [x,y,w,h]=crop;
+  $('box').hidden=!stream;
+  Object.assign($('box').style,{left:x*100+'%',top:y*100+'%',width:w*100+'%',height:h*100+'%'});
+  $('size').textContent=stream?'Область снимка · '+pixels().slice(2).join(' × ')+' пикс.':'';
+}
+function point(e){
+  const r=video.getBoundingClientRect();
+  return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height].map(n=>Math.max(0,Math.min(1,n)));
+}
+video.onpointerdown=e=>{
+  if(!stream||job||!video.videoWidth)return;
+  video.setPointerCapture(e.pointerId);
+  start=point(e); controls();
+};
+video.onpointermove=e=>{
+  if(!start)return;
+  const [x,y]=point(e),[a,b]=start;
+  crop=[Math.min(x,a),Math.min(y,b),Math.abs(x-a),Math.abs(y-b)];
+  render();
+};
+video.onlostpointercapture=()=>{
+  start=null;
+  if(Math.min(...pixels().slice(2))<16)crop=full;
+  render();remember();controls();
+};
+$('reset').onclick=()=>{crop=full;render();remember()};
+function cancel(message){
+  job=null; $('clock').textContent='—'; controls();statusText(message);
+}
+function disconnect(){
+  stream?.getTracks().forEach(t=>t.stop());
+  if(callback!=null)video.cancelVideoFrameCallback(callback);
+  stream=null;start=null;video.srcObject=null;render();
+  cancel('Захват остановлен. Выберите окно заново.');
+}
+$('stop').onclick=disconnect;
+video.onresize=()=>{render();controls()};
+$('choose').onclick=async()=>{
+  disconnect();
+  try{
+    const source=await navigator.mediaDevices.getDisplayMedia({video:{displaySurface:'window'},audio:false});
+    const track=source.getVideoTracks()[0];
+    if(track.getSettings().displaySurface!=='window'){
+      track.stop();statusText('Выберите именно окно программы во вкладке «Окно».');return;
+    }
+    stream=source;
+    track.onended=()=>{if(stream===source)disconnect()};
+    video.srcObject=source;
+    await video.play();
+    if(stream!==source)return;
+    function tick(now){
+      lastFrame=now;callback=video.requestVideoFrameCallback(tick);
+    }
+    lastFrame=-Infinity;
+    callback=video.requestVideoFrameCallback(tick);
+    render();controls();statusText('Проверьте область камеры перед снимком');
+  }catch(e){disconnect();statusText('Не удалось открыть окно. Используйте Edge или Chrome и разрешите захват. '+e.name)}
+};
+function snapshot(){
+  if(video.readyState<2||stream.getVideoTracks()[0].muted||performance.now()-lastFrame>1500)
+    throw Error('Нет свежего кадра. Проверьте трансляцию и повторите.');
+  const [x,y,w,h]=pixels();
+  const canvas=document.createElement('canvas');
+  canvas.width=w;canvas.height=h;
+  const ctx=canvas.getContext('2d');
+  ctx.drawImage(video,x,y,w,h,0,0,w,h);
+  const data=ctx.getImageData(0,0,w,h).data;
+  if(!data.some((v,i)=>i%4!==3 && v>12))throw Error('Чёрный кадр. Проверьте окно камеры.');
+  const date=new Date();
+  const stamp=new Date(date-date.getTimezoneOffset()*60000).toISOString().slice(0,-1).replace(/[:.]/g,'-');
+  const link=$('save');
+  link.href=canvas.toDataURL('image/jpeg',.92);
+  link.download='Camera_'+stamp+'.jpg';
+  document.querySelector('img').src=link.href;
+  $('result').hidden=false;link.click();
+  return 'Снимок готов · '+date.toLocaleTimeString('ru-RU')+' · '+w+' × '+h;
+}
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+$('shoot').onclick=async()=>{
+  if(job)return cancel('Съёмка отменена');
+  const seconds=Number($('timer').value),raw=$('delay').value.trim().replace(',','.');
+  if(!Number.isInteger(seconds)||seconds<1||seconds>30||!/^\d{1,2}(\.\d)?$/.test(raw)||Number(raw)>30)
+    return statusText('Проверьте таймер и задержку');
+  const current=job={};
+  controls();remember();$('result').hidden=true;
+  try{
+    audio??=new AudioContext();
+    await audio.resume();
+    const end=performance.now()+seconds*1000;
+    while(job===current && performance.now()<end){
+      statusText('Происходит съёмка');
+      $('clock').textContent=Math.ceil((end-performance.now())/1000);
+      await wait(20);
+    }
+    if(job!==current)return;
+    const tone=audio.createOscillator(),gain=audio.createGain();
+    gain.gain.value=.15;tone.frequency.value=880;
+    tone.connect(gain).connect(audio.destination);tone.start();tone.stop(audio.currentTime+.25);
+    $('clock').textContent='0';statusText('Получение изображения с камеры…');
+    if(Number(raw))await wait(Number(raw)*1000);
+    if(job===current)cancel(snapshot());
+  }catch(e){if(job===current)cancel(e.message)}
+};
+</script></html>
