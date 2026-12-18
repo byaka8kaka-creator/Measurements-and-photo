@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Замеры и фото · 0.2</title>
+<title>Замеры и фото · 0.3</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#101921;color:#eff6fa;font:16px 'Segoe UI',sans-serif}
@@ -36,23 +36,46 @@ h2{margin:0 0 16px}
 #summary,#connection{color:#65e4c4}
 #summary{margin:20px 0 32px}
 #warning,#error{color:#ffbb92}
+#measure{width:min(540px,95vw)}
+#measure h2{margin-top:12px}
+#value{width:100%;font-size:clamp(20px,5vw,32px);font-variant-numeric:tabular-nums;cursor:text}
+#value:focus{outline:2px solid #65e4c4}
+#invalid{color:#ffbb92}
+#values{margin-bottom:24px}
+#values .row{padding:10px 0;border-bottom:1px solid #33495c}
+#values strong,#progress{color:#65e4c4}
 </style>
 <main>
-<header><h1>Замеры и фото <small> / 0.2</small></h1>
+<header><h1>Замеры и фото <small> / 0.3</small></h1>
 <div class="row"><small id="connection">Окно не выбрано</small><button id="back" hidden>Главная</button><button id="settings">Настройки</button></div></header>
 <p id="warning" role="alert"></p>
 <article id="home">
 <strong>РАБОЧЕЕ МЕСТО  /  01</strong>
-<h2>Проверка камеры</h2>
-<p>Откройте «Наблюдательный пост». Выберите окно трансляции, выделите рабочую область и проверьте момент съёмки.</p>
+<h2>Замеры товара</h2>
+<p>Сканируйте штрихкод и введите три размера. В версии 0.3 замеры можно проверить без камеры. Фотографии и запись товара в базу пока не выполняются.</p>
 <div id="summary"></div>
-<button class="primary" id="open">Перейти к съёмке →</button>
+<div class="row"><button class="primary" id="scan">Сканирование товара →</button><button id="open">Проверка камеры</button></div>
 </article>
+<dialog id="measure" aria-labelledby="prompt">
+  <small id="progress"></small>
+  <h2 id="prompt"></h2>
+  <form id="entry" autocomplete="off">
+    <input id="value" aria-labelledby="prompt" aria-describedby="hint invalid" inputmode="numeric">
+    <p id="hint"></p>
+    <p id="invalid" role="alert"></p>
+    <div id="values"></div>
+    <div class="row">
+      <button type="button" id="quit">Закрыть</button>
+      <button type="button" id="prev">Назад</button>
+      <button class="primary" id="next">Далее</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="prefs" aria-labelledby="heading">
 <h2 id="heading">Настройки</h2>
 <label>Единицы замеров<select id="unit"><option>мм</option><option>см</option></select></label>
 <label>Автосохранение товара<input type="checkbox" id="auto"></label>
-<small>Оба параметра для будущего режима замеров. Тестовые JPEG всегда скачиваются автоматически.</small>
+<small>Автосохранение заработает с появлением базы данных. Тестовые JPEG всегда скачиваются автоматически.</small>
 <div id="timing"></div>
 <strong>Звуковые сигналы</strong>
 <label>Обратный отсчёт<input type="checkbox" id="tick"></label>
@@ -286,5 +309,78 @@ $('shoot').onclick=async()=>{
       if(!job&&stream&&$('result').hidden===false)sound('ready');
     }
   }catch(e){if(job===current){sound("fail");cancel(e.message)}}
+};
+const dimensions=['Ширина','Высота','Глубина'];
+const field=$('value');
+let step, barcode, sizes;
+
+function beginProduct(){
+  barcode='';
+  sizes=[];
+  showStep(0);
+}
+
+function showStep(index){
+  step=index;
+  const review=step===4;
+  const cm=prefs.unit==='см';
+  $('progress').textContent=step ? 'ШК '+barcode+(review?'':'   ·   Шаг '+step+' из 3') : 'Новый товар';
+  $('prompt').textContent=review?'Проверка замеров':step?dimensions[step-1]+', '+prefs.unit:'Сканирование товара';
+  $('hint').textContent=review?'Тест завершён. При переходе к следующему товару данные очистятся.':
+    !step?'Отсканируйте 13 цифр или введите их вручную и нажмите Enter.':
+    cm?'Введите сантиметры, например 12,05 или 12.05.':'Введите целое число миллиметров.';
+  $('invalid').textContent='';
+  $('prev').hidden=!step;
+  $('next').textContent=review?'Следующий товар':'Далее ↵';
+  field.hidden=review;
+  field.inputMode=step&&cm?'decimal':'numeric';
+  field.value=step?sizes[step-1]??'':barcode;
+  $('values').replaceChildren();
+  sizes.forEach((value,i)=>{
+    const line=document.createElement('div');
+    line.className='row';
+    line.textContent=dimensions[i];
+    const number=document.createElement('strong');
+    number.textContent=value+' '+prefs.unit;
+    line.append(number);
+    $('values').append(line);
+  });
+  if(review)$('next').focus();
+  else {field.focus();field.select()}
+}
+
+function rejectInput(message){
+  $('invalid').textContent=message;
+  field.focus();
+  field.select();
+  sound('fail');
+}
+
+$('scan').onclick=()=>{
+  $('measure').showModal();
+  beginProduct();
+};
+$('quit').onclick=()=>$('measure').close();
+$('prev').onclick=()=>showStep(step-1);
+field.oninput=()=>$('invalid').textContent='';
+$('entry').onsubmit=event=>{
+  event.preventDefault();
+  if(step===4)return beginProduct();
+  const raw=field.value;
+  if(step===0){
+    if(!/^\d{13}$/.test(raw))
+      return rejectInput('ШК должен содержать ровно 13 цифр. Повторите сканирование.');
+    if(raw!==barcode)sizes=[];
+    barcode=raw;
+    sound('ready');
+  }else{
+    if(/^\d{13,}$/.test(raw))return rejectInput('Похоже на штрихкод. Введите размер.');
+    const cm=prefs.unit==='см';
+    const format=cm?/^\d+([.,]\d{1,2})?$/:/^\d+$/;
+    if(!format.test(raw)||!/[1-9]/.test(raw))
+      return rejectInput(cm?'Нужно число больше нуля с точностью до сотых.':'Нужно целое число больше нуля.');
+    sizes[step-1]=raw.replace('.',',').replace(/^0+(?=\d)/,'');
+  }
+  showStep(step+1);
 };
 </script></html>
