@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Замеры и фото · 0.5</title>
+<title>Замеры и фото · 0.6</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#101921;color:#eff6fa;font:16px 'Segoe UI',sans-serif}
@@ -51,9 +51,22 @@ h2{margin:0 0 16px}
 #values img{width:100%;object-fit:contain;cursor:zoom-in}
 #zoom{width:94vw;text-align:center}
 #zoom img{max-height:76vh}
+#stats{white-space:pre-wrap;color:#65e4c4}
+#catalog{width:min(1120px,96vw)}
+#archive{width:min(920px,96vw)}
+#filters label{gap:8px}
+#filters input,#fields input{width:170px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:10px;white-space:nowrap;border-bottom:1px solid #33495c}
+th{position:sticky;top:0;background:#101921;color:#b4c6d5}
+tbody tr:hover{background:#243a49}
+#catalog table button{padding:6px 12px}
+.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:16px}
+.gallery img{cursor:zoom-in}
+#editError{color:#ffbb92}
 </style>
 <main>
-<header><h1>Замеры и фото <small> / 0.5</small></h1>
+<header><h1>Замеры и фото <small> / 0.6</small></h1>
 <div class="row"><small id="connection">Окно не выбрано</small><button id="back" hidden>Главная</button><button id="settings">Настройки</button></div></header>
 <p id="warning" role="alert"></p>
 <article id="home">
@@ -62,7 +75,7 @@ h2{margin:0 0 16px}
 <p>Сначала откройте «Проверка камеры», выберите окно и выделите область. Вернитесь на главную для сканирования. После каждого размера программа сделает снимок.</p>
 <div id="summary"></div>
 <div class="row"><button class="primary" id="scan">Сканирование товара →</button><button id="open">Проверка камеры</button></div>
-<p><button id="lookup">Найти товар по ШК</button></p>
+<p id="stats" role="status">Загрузка статистики…</p><p class="row"><button id="browse">Сохранённые товары</button><button id="lookup">Найти товар по ШК</button></p>
 <small>Карточки хранятся на этом ПК в профиле браузера. Очистка данных сайтов может удалить базу.</small>
 <p><button id="practice">Проверить ввод без камеры</button></p></article>
 <dialog id="duplicate">
@@ -74,13 +87,37 @@ h2{margin:0 0 16px}
     <button class="primary" value="yes">Да</button>
   </form>
 </dialog>
+<dialog id="catalog">
+  <div class="row"><h2>Сохранённые товары</h2><form method="dialog"><button>Закрыть</button></form></div>
+  <form class="row" id="filters">
+    <label>ШК <input id="query" placeholder="Все товары" autofocus inputmode="numeric" autocomplete="off"></label>
+    <label>С <input type="date" id="since"></label>
+    <label>По <input type="date" id="until"></label>
+    <button class="primary">Найти</button>
+    <button type="button" id="clearFilters">Сбросить</button>
+  </form>
+  <p id="matches" role="status"></p>
+  <div style="overflow:auto;max-height:53vh">
+    <table><thead><tr><th>Штрихкод</th><th>Дата замера</th><th>Ширина</th><th>Высота</th><th>Глубина</th><th>Ед.</th><th>Карточка</th></tr></thead>
+    <tbody id="rows"></tbody></table>
+  </div>
+  <div class="row"><button id="earlier">← Назад</button><small id="range"></small><button id="later">Далее →</button></div>
+</dialog>
+<dialog id="editor">
+  <h2>Исправить размеры</h2>
+  <p>Фотографии и дата замера останутся прежними.</p>
+  <form id="correction">
+    <div id="fields"></div><p id="editError" role="alert"></p>
+    <div class="row"><button type="button" onclick="this.closest('dialog').close()">Отмена</button><button class="primary">Сохранить</button></div>
+  </form>
+</dialog>
 <dialog id="archive">
   <h2>Сохранённый товар</h2>
   <form id="search" class="row">
     <input id="lookupCode" style="width:220px" placeholder="ШК · 13 цифр" aria-label="Штрихкод" autofocus autocomplete="off">
     <button class="primary" id="find">Найти</button>
   </form>
-  <p id="found" role="status"></p>
+  <div id="found" role="status"></div><p id="editStatus"></p><button id="edit" hidden>Исправить размеры</button>
   <form method="dialog"><button>Закрыть</button></form>
 </dialog>
 <dialog id="measure" aria-labelledby="prompt">
@@ -399,8 +436,11 @@ function attachPhoto(line,i){
 let revision, pending=false;
 function openDatabase(){
   return new Promise((resolve,reject)=>{
-    const request=indexedDB.open('MeasurementsAndPhoto',1);
-    request.onupgradeneeded=()=>request.result.createObjectStore('products',{keyPath:'barcode'});
+    const request=indexedDB.open('MeasurementsAndPhoto',2);
+    request.onupgradeneeded=event=>{
+      const store=event.oldVersion===0?request.result.createObjectStore('products',{keyPath:'barcode'}):request.transaction.objectStore('products');
+      store.createIndex('summary',['savedAt','unit','sizes']);
+    };
     request.onerror=()=>reject(request.error);
     request.onsuccess=()=>resolve(request.result);
   });
@@ -447,6 +487,7 @@ async function saveProduct(){
       throw Error('Требуются три замера с фотографиями.');
     const record={barcode,unit:prefs.unit,sizes,photos,revision:crypto.randomUUID(),savedAt:new Date()};
     await productTransaction(barcode,record,revision);
+    counters();
     lockEntry(false);
     beginProduct();
     $('progress').textContent='Сохранено · '+record.barcode;
@@ -469,7 +510,161 @@ function confirmReplacement(old){
 function describe(record){
   return 'ШК '+record.barcode+' · '+record.savedAt.toLocaleString('ru-RU')+' · '+record.sizes.join(' × ')+' '+record.unit+' (Ш × В × Г)';
 }
+function midnight(date){
+  return new Date(date.getFullYear(),date.getMonth(),date.getDate());
+}
+function dateKey(date){
+  return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+}
+async function readIndex(action){
+  const db=await openDatabase();
+  try{
+    return await new Promise((resolve,reject)=>{
+      const tx=db.transaction('products','readonly');
+      const index=tx.objectStore('products').index('summary');
+      const result=action(index);
+      tx.oncomplete=()=>resolve(result);
+      tx.onabort=()=>reject(tx.error||new Error('Чтение прервано'));
+    });
+  }finally{db.close()}
+}
+let lastDay;
+async function counters(){
+  const today=midnight(new Date());
+  const tomorrow=new Date(today);
+  tomorrow.setDate(today.getDate()+1);
+  try{
+    const [all,current]=await readIndex(index=>[
+      index.count(),index.count(IDBKeyRange.bound([today],[tomorrow],false,true))
+    ]);
+    $('stats').textContent='Сегодня измерено · '+current.result+'     Всего товаров · '+all.result;
+    lastDay=dateKey(today);
+  }catch(error){$('stats').textContent=storageMessage(error)}
+}
+counters();
+window.addEventListener('focus',counters);
+setInterval(()=>{if(lastDay!==dateKey(new Date()))counters()},60000);
+
+let catalog=[],offset=0;
+const pageSize=25;
+function renderList(){
+  const term=$('query').value.trim(),from=$('since').value,to=$('until').value;
+  const invalid=from&&to&&from>to;
+  const items=invalid?[]:catalog.filter(item=>item.code.includes(term)&&
+    (!from||item.day>=from)&&(!to||item.day<=to));
+  $('matches').textContent=invalid?'Начальная дата позже конечной.':items.length?'Найдено товаров · '+items.length:'Товары не найдены';
+  $('rows').replaceChildren();
+  for(const item of items.slice(offset,offset+pageSize)){
+    const row=$('rows').insertRow();
+    for(const text of [item.code,item.date.toLocaleString('ru-RU'),...item.sizes,item.unit])
+      row.insertCell().textContent=text;
+    const button=document.createElement('button');
+    button.textContent='Открыть';
+    button.onclick=()=>{
+      $('archive').showModal();
+      $('lookupCode').value=item.code;
+      $('search').requestSubmit();
+    };
+    row.insertCell().append(button);
+  }
+  $('earlier').disabled=!offset;
+  $('later').disabled=offset+pageSize>=items.length;
+  $('range').textContent=items.length?(offset+1)+'–'+Math.min(offset+pageSize,items.length)+' из '+items.length:'';
+  $('rows').parentElement.parentElement.scrollTop=0;
+}
+function filterList(){offset=0;renderList()}
+$('filters').oninput=filterList;
+$('filters').onsubmit=e=>{e.preventDefault();filterList()};
+$('clearFilters').onclick=()=>{$('filters').reset();filterList();$('query').focus()};
+$('earlier').onclick=()=>{offset-=pageSize;renderList()};
+$('later').onclick=()=>{offset+=pageSize;renderList()};
+$('browse').onclick=async()=>{
+  $('filters').reset();
+  catalog=[];filterList();
+  $('catalog').showModal();
+  $('matches').textContent='Загрузка…';
+  try{
+    catalog=await readIndex(index=>{
+      const list=[];
+      const request=index.openKeyCursor(null,'prev');
+      request.onsuccess=()=>{
+        const cursor=request.result;
+        if(!cursor)return;
+        const [date,unit,sizes]=cursor.key;
+        list.push({code:cursor.primaryKey,date,unit,sizes,day:dateKey(date)});
+        cursor.continue();
+      };
+      return list;
+    });
+    filterList();
+  }catch(error){$('matches').textContent=storageMessage(error)}
+};
+
+function parseSize(raw,unit){
+  const pattern=unit==='см'?/^\d+([.,]\d{1,2})?$/:/^\d+$/;
+  if(/^\d{13,}$/.test(raw)||!pattern.test(raw)||!/[1-9]/.test(raw))return null;
+  return raw.replace('.',',').replace(/^0+(?=\d)/,'');
+}
+let activeRecord;
+function displayRecord(record){
+  activeRecord=record;
+  $('found').textContent=describe(record);
+  $('edit').hidden=false;
+  $('editStatus').textContent=record.editedAt?'Исправлено '+record.editedAt.toLocaleString('ru-RU'):'';
+  const gallery=document.createElement('div');
+  gallery.className='gallery';
+  record.photos.forEach((photo,i)=>{
+    const card=document.createElement('div');
+    const img=new Image();
+    img.src=photo.url;img.alt=dimensions[i];
+    img.onclick=()=>{
+      $('zoom').querySelector('img').src=photo.url;
+      $('zoom').showModal();
+    };
+    const link=document.createElement('a');
+    link.textContent=dimensions[i]+' · JPEG ↓';
+    link.href=photo.url;
+    link.download=record.barcode+'_'+dimensions[i]+'_'+photo.stamp+'.jpg';
+    card.append(img,link);gallery.append(card);
+  });
+  $('found').append(gallery);
+}
+$('edit').onclick=()=>{
+  $('fields').replaceChildren();
+  activeRecord.sizes.forEach((size,i)=>{
+    const label=document.createElement('label');
+    label.textContent=dimensions[i]+', '+activeRecord.unit;
+    const input=document.createElement('input');
+    input.value=size;input.inputMode='decimal';
+    label.append(input);$('fields').append(label);
+  });
+  $('editError').textContent='';
+  $('editor').showModal();
+};
+$('editor').oncancel=e=>{if($('correction').inert)e.preventDefault()};
+$('correction').onsubmit=async event=>{
+  event.preventDefault();
+  const record=activeRecord;
+  const inputs=[...$('fields').querySelectorAll('input')];
+  const sizes=inputs.map(input=>parseSize(input.value,record.unit));
+  const bad=sizes.indexOf(null);
+  if(bad!==-1){
+    $('editError').textContent=record.unit==='см'?'Введите положительные размеры с точностью до сотых.':'Введите целые положительные размеры в мм.';
+    inputs[bad].select();return;
+  }
+  $('correction').inert=true;
+  try{
+    const updated={...record,sizes,revision:crypto.randomUUID(),editedAt:new Date()};
+    await productTransaction(record.barcode,updated,record.revision);
+    $('editor').close();
+    displayRecord(updated);
+    const item=catalog.find(row=>row.code===record.barcode);
+    if(item){item.sizes=sizes;renderList()}
+  }catch(error){$('editError').textContent=storageMessage(error)}
+  finally{$('correction').inert=false}
+};
 $('lookup').onclick=()=>{
+  $('edit').hidden=true;$('editStatus').textContent='';
   $('lookupCode').value='';
   $('found').replaceChildren();
   $('archive').showModal();
@@ -478,6 +673,7 @@ $('search').onsubmit=async event=>{
   event.preventDefault();
   const code=$('lookupCode').value;
   const output=$('found');
+  $('edit').hidden=true;$('editStatus').textContent='';
   if(!/^\d{13}$/.test(code)){
     output.textContent='Введите ровно 13 цифр.';
     return;
@@ -487,18 +683,7 @@ $('search').onsubmit=async event=>{
   try{
     const record=await productTransaction(code);
     if(!record){output.textContent='Товар не найден.';return}
-    output.textContent=describe(record);
-    record.photos.forEach((photo,i)=>{
-      const link=document.createElement('a');
-      link.textContent=dimensions[i]+' · JPEG ↓';
-      link.href=photo.url;
-      link.download=code+'_'+dimensions[i]+'_'+photo.stamp+'.jpg';
-      const img=new Image();
-      img.src=photo.url;
-      img.alt=dimensions[i];
-      link.append(img);
-      output.append(link);
-    });
+    displayRecord(record);
   }catch(error){output.textContent=storageMessage(error)}
   finally{$('find').disabled=false;$('lookupCode').select()}
 };
@@ -607,10 +792,8 @@ $('entry').onsubmit=async event=>{
   }else{
     if(/^\d{13,}$/.test(raw))return rejectInput('Похоже на штрихкод. Введите размер.');
     const cm=prefs.unit==='см';
-    const format=cm?/^\d+([.,]\d{1,2})?$/:/^\d+$/;
-    if(!format.test(raw)||!/[1-9]/.test(raw))
-      return rejectInput(cm?'Нужно число больше нуля с точностью до сотых.':'Нужно целое число больше нуля.');
-    const value=raw.replace('.',',').replace(/^0+(?=\d)/,'');
+    const value=parseSize(raw,prefs.unit);
+    if(!value)return rejectInput(cm?'Нужно число больше нуля с точностью до сотых.':'Нужно целое число больше нуля.');
     if(withPhotos){
       if(!stream){
         $('reconnect').hidden=false;
