@@ -4,6 +4,7 @@ const assert=require('node:assert/strict');
  const browser=await chromium.launch({executablePath:process.env.CHROME||undefined});
  try{
   const page=await browser.newPage();
+ await page.route('http://localhost/vendor/xlsx.full.min.js',r=>r.fulfill({path:'vendor/xlsx.full.min.js',contentType:'application/javascript'}));
   page.setDefaultTimeout(5000);
   await page.route('http://localhost/',r=>r.fulfill({path:'Camera.html',contentType:'text/html'}));
   await page.route('http://localhost/old',r=>r.fulfill({contentType:'text/html',body:'<title>0.5</title>'}));
@@ -26,6 +27,40 @@ const assert=require('node:assert/strict');
   await page.goto('http://localhost/');
   await page.waitForFunction(()=>document.querySelector('#stats').innerText.includes('27'));
   assert.match(await page.innerText('#stats'),/· 1 .*27/);
+  const code='0000000000001';
+  const original=await page.evaluate(code=>productTransaction(code),code);
+  const XLSX=require('./vendor/xlsx.full.min.js');
+  async function load(type,rows){
+    const book=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet(rows),'Товары');
+    const buffer=XLSX.write(book,{type:'buffer',bookType:type});
+    await page.setInputFiles('#excel',{name:'Test.'+type,mimeType:'application/octet-stream',buffer:Buffer.from(buffer)});
+    await page.waitForSelector('#preview tr');
+  }
+  await page.click('#importLinks');
+  await load('xls',[['Артикул','Наименование','ШК'],['AX-01','Крем',code],['AX-01','Крем',code],['XX','Ошибка','123'],['AA','','1234567890123'],['BB','','1234567890123']]);
+  assert.match(await page.innerText('#report'),/Дубликат 1.*Ошибка ШК 1.*Конфликт в файле 2/);
+  assert.equal(await page.evaluate(()=>links.size),0);
+  await page.click('#commitLinks');
+  await page.waitForFunction(()=>links.size===1);
+  await load('xlsx',[['ШК','Артикул'],[code,'AX-01'],[4601234567893,'AX-01']]);
+  assert.match(await page.innerText('#report'),/Без изменений 1/);
+  await page.click('#commitLinks');
+  await page.waitForFunction(()=>links.size===2);
+  await load('xlsx',[['ШК','Артикул'],['4601234567893','B']]);
+  assert(await page.isDisabled('#commitLinks'));
+  await page.check('#replaceSku');await page.click('#commitLinks');
+  await page.waitForFunction(()=>links.get('4601234567893').sku==='B');
+  await page.reload();
+  await page.click('#browse');
+  await page.waitForSelector('#rows button');
+  for(const term of ['ax-01','КРЕМ']){
+    await page.fill('#query',term);
+    assert.equal(await page.locator('#rows tr').count(),1);
+    assert.match(await page.innerText('#rows'),/Крем/);
+  }
+  assert.deepEqual(await page.evaluate(code=>productTransaction(code),code),original);
+  await page.click('#catalog button:text("Закрыть")');
   await page.click('#browse');
   await page.waitForSelector('#rows button');
   assert.equal(await page.locator('#rows tr').count(),25);

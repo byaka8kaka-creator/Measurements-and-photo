@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Замеры и фото · 0.6</title>
+<title>Замеры и фото · 0.7</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#101921;color:#eff6fa;font:16px 'Segoe UI',sans-serif}
@@ -64,9 +64,14 @@ tbody tr:hover{background:#243a49}
 .gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:16px}
 .gallery img{cursor:zoom-in}
 #editError{color:#ffbb92}
+#importer{width:min(1120px,96vw)}
+#excel{width:100%}
+#mapping label{gap:10px}
+#mapping select{max-width:220px}
+#preview td{white-space:normal;overflow-wrap:anywhere;max-width:300px}
 </style>
 <main>
-<header><h1>Замеры и фото <small> / 0.6</small></h1>
+<header><h1>Замеры и фото <small> / 0.7</small></h1>
 <div class="row"><small id="connection">Окно не выбрано</small><button id="back" hidden>Главная</button><button id="settings">Настройки</button></div></header>
 <p id="warning" role="alert"></p>
 <article id="home">
@@ -75,7 +80,7 @@ tbody tr:hover{background:#243a49}
 <p>Сначала откройте «Проверка камеры», выберите окно и выделите область. Вернитесь на главную для сканирования. После каждого размера программа сделает снимок.</p>
 <div id="summary"></div>
 <div class="row"><button class="primary" id="scan">Сканирование товара →</button><button id="open">Проверка камеры</button></div>
-<p id="stats" role="status">Загрузка статистики…</p><p class="row"><button id="browse">Сохранённые товары</button><button id="lookup">Найти товар по ШК</button></p>
+<button id="importLinks">Загрузка связок Excel</button><p id="stats" role="status">Загрузка статистики…</p><p class="row"><button id="browse">Сохранённые товары</button><button id="lookup">Найти товар по ШК</button></p>
 <small>Карточки хранятся на этом ПК в профиле браузера. Очистка данных сайтов может удалить базу.</small>
 <p><button id="practice">Проверить ввод без камеры</button></p></article>
 <dialog id="duplicate">
@@ -87,10 +92,34 @@ tbody tr:hover{background:#243a49}
     <button class="primary" value="yes">Да</button>
   </form>
 </dialog>
+<dialog id="importer">
+ <div class="row"><h2>Загрузка связок</h2><form method="dialog"><button>Закрыть</button></form></div>
+ <p id="totalLinks"></p>
+ <input id="excel" type="file" accept=".xls,.xlsx" aria-label="Файл Excel">
+ <div id="mapping" hidden>
+  <div class="row">
+   <label>Лист <select id="sheet"></select></label>
+   <label>Заголовки в первой строке <input id="headers" type="checkbox" checked></label>
+  </div>
+  <div class="row">
+   <label>ШК <select id="colCode"></select></label>
+   <label>Артикул <select id="colSku"></select></label>
+   <label>Наименование <select id="colName"></select></label>
+  </div>
+  <label>Заменить существующие артикулы при несовпадении <input id="replaceSku" type="checkbox"></label>
+  <small>Разные связки одного ШК внутри файла пропускаются. Пустое название сохраняет прежнее при том же артикуле.</small>
+ </div>
+ <p id="report" role="status"></p>
+ <div style="overflow:auto;max-height:34vh"><table>
+  <thead><tr><th>Строка</th><th>ШК</th><th>Артикул</th><th>Наименование</th><th>Результат</th></tr></thead>
+  <tbody id="preview"></tbody>
+ </table></div>
+ <div class="row"><button id="commitLinks" class="primary" disabled>Загрузить</button><button id="downloadReport" disabled>Скачать отчёт CSV</button></div>
+</dialog>
 <dialog id="catalog">
   <div class="row"><h2>Сохранённые товары</h2><form method="dialog"><button>Закрыть</button></form></div>
   <form class="row" id="filters">
-    <label>ШК <input id="query" placeholder="Все товары" autofocus inputmode="numeric" autocomplete="off"></label>
+    <label>Поиск <input id="query" placeholder="ШК, артикул, название" autofocus autocomplete="off"></label>
     <label>С <input type="date" id="since"></label>
     <label>По <input type="date" id="until"></label>
     <button class="primary">Найти</button>
@@ -98,7 +127,7 @@ tbody tr:hover{background:#243a49}
   </form>
   <p id="matches" role="status"></p>
   <div style="overflow:auto;max-height:53vh">
-    <table><thead><tr><th>Штрихкод</th><th>Дата замера</th><th>Ширина</th><th>Высота</th><th>Глубина</th><th>Ед.</th><th>Карточка</th></tr></thead>
+    <table><thead><tr><th>Штрихкод</th><th>Артикул</th><th>Наименование</th><th>Дата замера</th><th>Ширина</th><th>Высота</th><th>Глубина</th><th>Ед.</th><th>Карточка</th></tr></thead>
     <tbody id="rows"></tbody></table>
   </div>
   <div class="row"><button id="earlier">← Назад</button><small id="range"></small><button id="later">Далее →</button></div>
@@ -174,6 +203,7 @@ tbody tr:hover{background:#243a49}
 </aside>
 </section></div>
 </main>
+<script src="vendor/xlsx.full.min.js"></script>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
@@ -508,8 +538,186 @@ function confirmReplacement(old){
   });
 }
 function describe(record){
-  return 'ШК '+record.barcode+' · '+record.savedAt.toLocaleString('ru-RU')+' · '+record.sizes.join(' × ')+' '+record.unit+' (Ш × В × Г)';
+  return 'ШК '+record.barcode+identity(record.barcode)+' · '+record.savedAt.toLocaleString('ru-RU')+' · '+record.sizes.join(' × ')+' '+record.unit+' (Ш × В × Г)';
 }
+// The dictionary is independent of the product database and its photo records.
+let links=new Map(),linkVersion;
+async function dictionary(changes){
+  const db=await new Promise((resolve,reject)=>{
+    const req=indexedDB.open('MeasurementsDictionary',1);
+    req.onupgradeneeded=()=>req.result.createObjectStore('dictionary');
+    req.onerror=()=>reject(req.error);
+    req.onsuccess=()=>resolve(req.result);
+  });
+  try{
+    await new Promise((resolve,reject)=>{
+      const tx=db.transaction('dictionary',changes?'readwrite':'readonly',{durability:'strict'});
+      const store=tx.objectStore('dictionary');
+      const read=store.get('current');
+      let state,conflict=false;
+      read.onsuccess=()=>{
+        state=read.result||{entries:new Map()};
+        if(!changes)return;
+        if(state.version!==linkVersion){
+          conflict=true;tx.abort();return;
+        }
+        for(const {code,sku,name} of changes)state.entries.set(code,{sku,name});
+        state.version=crypto.randomUUID();
+        store.put(state,'current');
+      };
+      tx.oncomplete=()=>{
+        links=state.entries;linkVersion=state.version;
+        resolve();
+      };
+      tx.onabort=()=>reject(conflict?new Error('Справочник изменён. Откройте импорт заново.'):tx.error||new Error('Сбой справочника'));
+    });
+  }finally{db.close()}
+}
+const dictionaryReady=dictionary().catch(error=>{
+  $('warning').textContent='Справочник недоступен. '+storageMessage(error);
+});
+function identity(code){
+  const item=links.get(code);
+  return item?' · '+[item.sku,item.name].filter(Boolean).join(' · '):'';
+}
+let workbook,rows7=[],reportRows=[],changes=[];
+const columns=['colCode','colSku','colName'];
+function clearPreview(){
+  changes=[];reportRows=[];
+  $('preview').replaceChildren();
+  $('commitLinks').disabled=$('downloadReport').disabled=true;
+  $('report').textContent='';
+}
+function preview(){
+  clearPreview();
+  const [a,b,c]=columns.map(id=>Number($(id).value));
+  if(a===b||a===c||b===c){
+    $('report').textContent='Выберите разные столбцы.';return;
+  }
+  const seen=new Map(),conflicts=new Set(),counts=new Map();
+  for(let i=Number($('headers').checked);i<rows7.length;i++){
+    const row=rows7[i];
+    if(!row.some(Boolean))continue;
+    const code=row[a]||'',sku=row[b]||'',name=row[c]||'';
+    const item={line:i+1,code,sku,name};
+    reportRows.push(item);
+    const first=seen.get(code);
+    if(!/^\d{13}$/.test(code))item.status='Ошибка ШК';
+    else if(!sku)item.status='Нет артикула';
+    else if(!first)seen.set(code,item);
+    else if(first.sku!==sku||first.name!==name)conflicts.add(code);
+    else item.status='Дубликат';
+  }
+  for(const item of reportRows){
+    const old=links.get(item.code);
+    if(conflicts.has(item.code))item.status='Конфликт в файле';
+    if(!item.status){
+      if(old&&old.sku!==item.sku&&!$('replaceSku').checked){
+        item.status='Пропуск, другой артикул';
+        item.detail='Было '+old.sku;
+      }else{
+        if(old?.sku===item.sku&&!item.name)item.name=old.name;
+        if(old?.sku===item.sku&&old.name===item.name)item.status='Без изменений';
+        else{
+          item.status=old?'Обновление':'Новая';
+          if(old)item.detail='Было '+old.sku+' '+old.name;
+          changes.push(item);
+        }
+      }
+    }
+    counts.set(item.status,(counts.get(item.status)||0)+1);
+  }
+  reportRows=reportRows.map(r=>[r.line,r.code,r.sku,r.name,[r.status,r.detail].filter(Boolean).join(' · ')]);
+  for(const values of reportRows.slice(0,100)){
+    const row=$('preview').insertRow();
+    for(const text of values)row.insertCell().textContent=text;
+  }
+  $('report').textContent='Строк '+reportRows.length+' · '+Array.from(counts,([k,v])=>k+' '+v).join(' · ')+(reportRows.length>100?' · Показаны первые 100':'');
+  $('commitLinks').disabled=!changes.length;
+  $('downloadReport').disabled=!reportRows.length;
+}
+function mapSheet(){
+  clearPreview();
+  const sheet=workbook.Sheets[$('sheet').value];
+  const range=XLSX.utils.decode_range(sheet['!ref']||'A1');
+  if(range.e.r>=100000||range.e.c>=256||(range.e.r+1)*(range.e.c+1)>2000000){
+    $('report').textContent='Лист слишком большой. Разделите таблицу на части.';rows7=[];return;
+  }
+  rows7=[];
+  for(let i=0;i<=range.e.r;i++){
+    const row=[];
+    for(let j=0;j<=range.e.c;j++){
+      const cell=sheet[XLSX.utils.encode_cell({r:i,c:j})];
+      if(!cell||cell.t==='e')continue;
+      // Use the raw integer for scientific notation, preserve explicit zero padding.
+      const display=XLSX.utils.format_cell(cell).trim();
+      row[j]=cell.t==='n'&&Number.isInteger(cell.v)&&!/^0\d+$/.test(display)?String(cell.v):display;
+    }
+    rows7.push(row);
+  }
+  const first=rows7[0];
+  const rules=[/^(шк|штрихкод|barcode|ean13)$/i,/^(артикул|sku|article)$/i,/^(наименование|название|name|товар)$/i];
+  const found=rules.map(rule=>first.findIndex(v=>rule.test((v||'').replace(/[\s_-]/g,''))));
+  $('headers').checked=found.some(i=>i>=0)||!first.some(v=>/^\d{13}$/.test(v));
+  columns.forEach((id,i)=>{
+    const select=$(id);select.replaceChildren();
+    if(i===2)select.add(new Option('Не загружать','-1'));
+    for(let j=0;j<=range.e.c;j++)select.add(new Option(XLSX.utils.encode_col(j)+' · '+(first[j]||'').slice(0,25),j));
+    select.value=String(found[i]>=0?found[i]:i===2&&($('headers').checked||range.e.c<2)?-1:i);
+  });
+  preview();
+}
+function showTotal(){$('totalLinks').textContent='Связок в базе · '+links.size}
+$('importLinks').onclick=async()=>{
+  clearPreview();
+  $('mapping').hidden=true;$('excel').value='';
+  $('replaceSku').checked=false;
+  $('importer').showModal();$('excel').disabled=true;
+  try{await dictionaryReady;await dictionary();showTotal();$('excel').disabled=false}
+  catch(error){$('report').textContent=storageMessage(error)}
+};
+$('excel').onchange=async()=>{
+  clearPreview();$('mapping').hidden=true;
+  const file=$('excel').files[0];
+  if(!file)return;
+  if(!window.XLSX){$('report').textContent='Поместите папку vendor рядом с Camera.html.';return}
+  $('excel').disabled=true;
+  try{
+    if(!/\.xlsx?$/i.test(file.name)||file.size>32*1024*1024)throw Error();
+    const data=new Uint8Array(await file.arrayBuffer());
+    if(![0x50,0xd0,0x09].includes(data[0]))throw Error();
+    workbook=XLSX.read(data,{type:'array',cellHTML:false,cellFormula:false});
+    $('sheet').replaceChildren(...workbook.SheetNames.map(name=>new Option(name,name)));
+    $('mapping').hidden=false;
+    mapSheet();
+  }catch{
+    $('report').textContent='Не удалось прочитать файл. Выберите XLS или XLSX без пароля до 32 МБ.';
+  }finally{$('excel').disabled=false}
+};
+$('sheet').onchange=mapSheet;
+for(const id of [...columns,'replaceSku','headers'])$(id).onchange=preview;
+$('commitLinks').onclick=async()=>{
+  if(!changes.length)return;
+  $('importer').inert=true;
+  try{
+    await dictionary(changes);
+    showTotal();
+    $('report').textContent='Сохранено связок · '+changes.length+' | '+$('report').textContent;
+    changes=[];$('mapping').hidden=true;$('commitLinks').disabled=true;
+  }catch(error){$('report').textContent=storageMessage(error)}
+  finally{$('importer').inert=false}
+};
+$('downloadReport').onclick=()=>{
+  const quote=value=>{
+    const text=String(value);
+    return '"'+(/^[=+@-]/.test(text)?"'":'')+text.replaceAll('"','""')+'"';
+  };
+  const csv=[['Строка','ШК','Артикул','Наименование','Результат'],...reportRows].map(row=>row.map(quote).join(';')).join('\r\n');
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));
+  link.download='import.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),10000);
+};
+
 function midnight(date){
   return new Date(date.getFullYear(),date.getMonth(),date.getDate());
 }
@@ -550,13 +758,13 @@ const pageSize=25;
 function renderList(){
   const term=$('query').value.trim(),from=$('since').value,to=$('until').value;
   const invalid=from&&to&&from>to;
-  const items=invalid?[]:catalog.filter(item=>item.code.includes(term)&&
+  const items=invalid?[]:catalog.filter(item=>(item.code+identity(item.code)).toLowerCase().includes(term.toLowerCase())&&
     (!from||item.day>=from)&&(!to||item.day<=to));
   $('matches').textContent=invalid?'Начальная дата позже конечной.':items.length?'Найдено товаров · '+items.length:'Товары не найдены';
   $('rows').replaceChildren();
   for(const item of items.slice(offset,offset+pageSize)){
     const row=$('rows').insertRow();
-    for(const text of [item.code,item.date.toLocaleString('ru-RU'),...item.sizes,item.unit])
+    for(const text of [item.code,links.get(item.code)?.sku||"—",links.get(item.code)?.name||"—",item.date.toLocaleString('ru-RU'),...item.sizes,item.unit])
       row.insertCell().textContent=text;
     const button=document.createElement('button');
     button.textContent='Открыть';
@@ -584,6 +792,7 @@ $('browse').onclick=async()=>{
   $('catalog').showModal();
   $('matches').textContent='Загрузка…';
   try{
+    await dictionaryReady;
     catalog=await readIndex(index=>{
       const list=[];
       const request=index.openKeyCursor(null,'prev');
@@ -701,7 +910,7 @@ function showStep(index){
   $('reconnect').hidden=!withPhotos||!!stream||review;
   $('values').hidden=false;
   const cm=prefs.unit==='см';
-  $('progress').textContent=step ? 'ШК '+barcode+(review?'':'   ·   Шаг '+step+' из 3') : 'Новый товар';
+  $('progress').textContent=step ? 'ШК '+barcode+identity(barcode)+(review?'':'   ·   Шаг '+step+' из 3') : 'Новый товар';
   $('prompt').textContent=review?'Проверка замеров':step?dimensions[step-1]+', '+prefs.unit:'Сканирование товара';
   $('hint').textContent=review?'Тест завершён. При переходе к следующему товару данные очистятся.':
     !step?'Отсканируйте 13 цифр или введите их вручную и нажмите Enter.':

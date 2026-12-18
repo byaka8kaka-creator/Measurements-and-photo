@@ -4,6 +4,7 @@ const assert=require('node:assert/strict');
  const browser=await chromium.launch({executablePath:process.env.CHROME||undefined});
  try{
  const page=await browser.newPage();
+ await page.route('http://localhost/vendor/xlsx.full.min.js',r=>r.fulfill({path:'vendor/xlsx.full.min.js',contentType:'application/javascript'}));
  await page.route('http://localhost/',r=>r.fulfill({path:'Camera.html',contentType:'text/html'})); await page.goto('http://localhost/');
  await page.addInitScript(()=>{
    window.tones=[];const original=OscillatorNode.prototype.start;OscillatorNode.prototype.start=function(...args){window.tones.push(this.frequency.value);return original.apply(this,args)};
