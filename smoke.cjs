@@ -29,6 +29,7 @@ const assert=require('node:assert/strict');
  await page.click('#practice');
  for(const code of ['123456789012','12345678901234','123456789012A','123456789012 '])await enter(code,true);
  await enter('0001234567890');
+ await page.waitForSelector('#entry:not([inert])');
  assert.match(await page.innerText('#progress'),/0001234567890/);
  for(const size of ['0','-2','1.235','1,2,3','0001234567890'])await enter(size,true);
  await enter('12,05');await enter('0.01');await enter('30');
@@ -67,6 +68,7 @@ const assert=require('node:assert/strict');
  const tones=await page.evaluate(()=>window.tones);assert(tones.includes(880)&&tones.includes(260)&&!tones.includes(480));
  await page.click('#back');await page.click('#scan');
  await enter('0001234567890');
+ await page.waitForSelector('#entry:not([inert])');
  await enter('10');
  await page.waitForSelector('#value:enabled',{timeout:3500});
  assert.match(await page.innerText('#invalid'),/Чёрный/);
@@ -91,6 +93,61 @@ const assert=require('node:assert/strict');
  await page.locator('#values img').first().click();await page.click('#zoom button');
  const [file]=await Promise.all([page.waitForEvent('download'),page.locator('#values a').nth(1).click()]);
  assert.match(file.suggestedFilename(),/^0001234567890_Высота_/);
+ const code='0001234567890';
+ const stored=()=>page.evaluate(code=>productTransaction(code),code);
+ await page.click('#next');
+ await page.getByText('Сохранено · '+code).waitFor({timeout:4000});
+ await page.reload();
+ await page.click('#lookup');await page.fill('#lookupCode',code);await page.click('#find');
+ await page.waitForSelector('#found img',{timeout:3000});
+ assert.deepEqual(await page.locator('#found img').evaluateAll(nodes=>nodes.map(i=>i.src)),after);
+ const old=await stored();
+ assert.deepEqual(old.sizes,['10','25','30']);
+ await page.click('#archive button:text("Закрыть")');
+ await page.click('#settings');await page.check('#auto');await page.click('#apply');
+ await page.click('#open');await page.click('#choose');await page.waitForSelector('#shoot:enabled');
+ await page.click('#back');await page.click('#scan');
+ async function duplicate(answer){
+   await page.fill('#value',code);await page.keyboard.press('Enter');
+   await page.click('#duplicate button[value="'+answer+'"]');
+   await page.waitForSelector('#entry:not([inert])');
+ }
+ await duplicate('no');assert.equal(await page.inputValue('#value'),'');
+ await duplicate('yes');await page.fill('#value','50');await page.click('#next');
+ await page.waitForSelector('#next:enabled');await page.click('#quit');
+ assert.equal((await stored()).revision,old.revision);
+ await page.click('#scan');await duplicate('yes');
+ await page.evaluate(()=>{
+   const put=IDBObjectStore.prototype.put;
+   IDBObjectStore.prototype.put=function(...args){
+     IDBObjectStore.prototype.put=put;
+     const req=put.apply(this,args);this.transaction.abort();return req;
+   };
+ });
+ for(const size of ['40','50','60']){
+   await page.fill('#value',size);await page.keyboard.press('Enter');
+   await page.waitForSelector('#next:enabled',{timeout:4000});
+ }
+ await page.getByText(/Товар не сохранён/).waitFor({timeout:3000});
+ assert.deepEqual(await stored(),old);
+ await page.click('#next');await page.getByText('Сохранено · '+code).waitFor({timeout:3000});
+ assert.deepEqual((await stored()).sizes,['40','50','60']);
+ const firstRevision=(await stored()).revision;
+ await duplicate('yes');
+ for(const size of ['70','80','90']){
+   await page.fill('#value',size);await page.keyboard.press('Enter');
+   await page.waitForSelector('#next:enabled',{timeout:4000});
+ }
+ await page.getByText('Сохранено · '+code).waitFor({timeout:3000});
+ const latest=await stored();
+ assert.deepEqual(latest.sizes,['70','80','90']);
+ assert.notEqual(latest.revision,firstRevision);
+ const stale=await page.evaluate(async ({code,firstRevision})=>{
+   try{await productTransaction(code,{barcode:code},firstRevision);return false}
+   catch(e){return e.message.includes('другой вкладке')}
+ },{code,firstRevision});
+ assert(stale);
+ assert.deepEqual(await stored(),latest);
  console.log('PASS');
  }finally{await browser.close()}
 })();

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Замеры и фото · 0.4</title>
+<title>Замеры и фото · 0.5</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#101921;color:#eff6fa;font:16px 'Segoe UI',sans-serif}
@@ -53,7 +53,7 @@ h2{margin:0 0 16px}
 #zoom img{max-height:76vh}
 </style>
 <main>
-<header><h1>Замеры и фото <small> / 0.4</small></h1>
+<header><h1>Замеры и фото <small> / 0.5</small></h1>
 <div class="row"><small id="connection">Окно не выбрано</small><button id="back" hidden>Главная</button><button id="settings">Настройки</button></div></header>
 <p id="warning" role="alert"></p>
 <article id="home">
@@ -62,7 +62,27 @@ h2{margin:0 0 16px}
 <p>Сначала откройте «Проверка камеры», выберите окно и выделите область. Вернитесь на главную для сканирования. После каждого размера программа сделает снимок.</p>
 <div id="summary"></div>
 <div class="row"><button class="primary" id="scan">Сканирование товара →</button><button id="open">Проверка камеры</button></div>
+<p><button id="lookup">Найти товар по ШК</button></p>
+<small>Карточки хранятся на этом ПК в профиле браузера. Очистка данных сайтов может удалить базу.</small>
 <p><button id="practice">Проверить ввод без камеры</button></p></article>
+<dialog id="duplicate">
+  <h2>Товар уже сохранён</h2>
+  <p id="existing"></p>
+  <p>Перезаписать размеры и фотографии после завершения новых замеров?</p>
+  <form method="dialog" class="row">
+    <button value="no" autofocus>Нет</button>
+    <button class="primary" value="yes">Да</button>
+  </form>
+</dialog>
+<dialog id="archive">
+  <h2>Сохранённый товар</h2>
+  <form id="search" class="row">
+    <input id="lookupCode" style="width:220px" placeholder="ШК · 13 цифр" aria-label="Штрихкод" autofocus autocomplete="off">
+    <button class="primary" id="find">Найти</button>
+  </form>
+  <p id="found" role="status"></p>
+  <form method="dialog"><button>Закрыть</button></form>
+</dialog>
 <dialog id="measure" aria-labelledby="prompt">
   <small id="progress"></small>
   <h2 id="prompt"></h2>
@@ -85,7 +105,7 @@ h2{margin:0 0 16px}
 <h2 id="heading">Настройки</h2>
 <label>Единицы замеров<select id="unit"><option>мм</option><option>см</option></select></label>
 <label>Автосохранение товара<input type="checkbox" id="auto"></label>
-<small>Автосохранение заработает с появлением базы данных. Тестовые JPEG всегда скачиваются автоматически.</small>
+<small>После третьего снимка товар сразу записывается в базу, если включено автосохранение. Тестовые JPEG всегда скачиваются автоматически.</small>
 <div id="timing"></div>
 <strong>Звуковые сигналы</strong>
 <label>Обратный отсчёт<input type="checkbox" id="tick"></label>
@@ -145,7 +165,7 @@ function sound(type,enabled=prefs[type]){
   }catch{ $('warning').textContent='Звук недоступен' }
 }
 function summary(){
-  $('summary').textContent='Таймер '+$('timer').value+' с   ·   Коррекция '+$('delay').value+' с   ·   '+prefs.unit+'   ·   Звуки '+Object.keys(signals).filter(k=>prefs[k]).length+'/4';
+  $('summary').textContent='Таймер '+$('timer').value+' с   ·   Коррекция '+$('delay').value+' с   ·   '+prefs.unit+'   ·   Звуки '+Object.keys(signals).filter(k=>prefs[k]).length+'/4 · '+(prefs.auto?'Автосохранение':'Ручное сохранение');
 }
 $('open').onclick=()=>{ $('home').hidden=true;$('camera').hidden=$('back').hidden=false;render() };
 $('back').onclick=()=>{ $('home').hidden=false;$('camera').hidden=$('back').hidden=true;summary() };
@@ -334,6 +354,7 @@ async function capture(product){
         sizes[product.index]=product.value;
         photos[product.index]=photo;
         showStep(product.next);
+        if(product.next===4&&prefs.auto)await saveProduct();
         return;
       }
       cancel(downloadTest(photo));
@@ -375,7 +396,114 @@ function attachPhoto(line,i){
   line.append(img,retry,link);
 }
 
+let revision, pending=false;
+function openDatabase(){
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open('MeasurementsAndPhoto',1);
+    request.onupgradeneeded=()=>request.result.createObjectStore('products',{keyPath:'barcode'});
+    request.onerror=()=>reject(request.error);
+    request.onsuccess=()=>resolve(request.result);
+  });
+}
+
+// Compare the revision and replace the entire product in one transaction.
+async function productTransaction(code, replacement, expected){
+  const db=await openDatabase();
+  try{
+    return await new Promise((resolve,reject)=>{
+      const tx=db.transaction('products',replacement?'readwrite':'readonly',{durability:'strict'});
+      const store=tx.objectStore('products');
+      const read=store.get(code);
+      let conflict=false;
+      tx.oncomplete=()=>resolve(read.result);
+      tx.onabort=()=>reject(conflict?new Error('Карточка изменилась в другой вкладке. Повторите сканирование.'):tx.error||new Error('Запись прервана'));
+      if(replacement)read.onsuccess=()=>{
+        if(read.result?.revision!==expected){
+          conflict=true;
+          tx.abort();
+          return;
+        }
+        store.put(replacement);
+      };
+    });
+  }finally{db.close()}
+}
+
+function lockEntry(value){
+  pending=value;
+  $('entry').inert=value;
+}
+function storageMessage(error){
+  if(error.name==='QuotaExceededError')return 'Недостаточно места в хранилище браузера.';
+  return error.name==='Error'?error.message:'Проверьте доступ к локальной базе и свободное место ('+error.name+').';
+}
+async function saveProduct(){
+  if(pending||job||!withPhotos||step!==4)return;
+  lockEntry(true);
+  $('invalid').textContent='';
+  $('hint').textContent='Сохранение…';
+  try{
+    if(sizes.length!==3||photos.length!==3||!photos.every(p=>p.url.startsWith('data:image/jpeg')))
+      throw Error('Требуются три замера с фотографиями.');
+    const record={barcode,unit:prefs.unit,sizes,photos,revision:crypto.randomUUID(),savedAt:new Date()};
+    await productTransaction(barcode,record,revision);
+    lockEntry(false);
+    beginProduct();
+    $('progress').textContent='Сохранено · '+record.barcode;
+    sound('ready');
+  }catch(error){
+    lockEntry(false);
+    $('hint').textContent='Товар не сохранён. Повторите сохранение или скачайте фото.';
+    $('invalid').textContent=storageMessage(error);
+    sound('fail');
+  }
+}
+function confirmReplacement(old){
+  $('existing').textContent=describe(old);
+  $('duplicate').returnValue='no';
+  return new Promise(resolve=>{
+    $('duplicate').onclose=()=>resolve($('duplicate').returnValue==='yes');
+    $('duplicate').showModal();
+  });
+}
+function describe(record){
+  return 'ШК '+record.barcode+' · '+record.savedAt.toLocaleString('ru-RU')+' · '+record.sizes.join(' × ')+' '+record.unit+' (Ш × В × Г)';
+}
+$('lookup').onclick=()=>{
+  $('lookupCode').value='';
+  $('found').replaceChildren();
+  $('archive').showModal();
+};
+$('search').onsubmit=async event=>{
+  event.preventDefault();
+  const code=$('lookupCode').value;
+  const output=$('found');
+  if(!/^\d{13}$/.test(code)){
+    output.textContent='Введите ровно 13 цифр.';
+    return;
+  }
+  output.textContent='Поиск…';
+  $('find').disabled=true;
+  try{
+    const record=await productTransaction(code);
+    if(!record){output.textContent='Товар не найден.';return}
+    output.textContent=describe(record);
+    record.photos.forEach((photo,i)=>{
+      const link=document.createElement('a');
+      link.textContent=dimensions[i]+' · JPEG ↓';
+      link.href=photo.url;
+      link.download=code+'_'+dimensions[i]+'_'+photo.stamp+'.jpg';
+      const img=new Image();
+      img.src=photo.url;
+      img.alt=dimensions[i];
+      link.append(img);
+      output.append(link);
+    });
+  }catch(error){output.textContent=storageMessage(error)}
+  finally{$('find').disabled=false;$('lookupCode').select()}
+};
 function beginProduct(){
+  revision=undefined;
   barcode='';
   photos=[];sizes=[];
   showStep(0);
@@ -393,11 +521,11 @@ function showStep(index){
   $('hint').textContent=review?'Тест завершён. При переходе к следующему товару данные очистятся.':
     !step?'Отсканируйте 13 цифр или введите их вручную и нажмите Enter.':
     cm?'Введите сантиметры, например 12,05 или 12.05.':'Введите целое число миллиметров.';
-  if(withPhotos&&review)$('hint').textContent='Нажмите на фото для увеличения. Скачайте нужные JPEG до закрытия карточки. База пока не подключена.';
+  if(withPhotos&&review)$('hint').textContent='Проверьте снимки и нажмите «Сохранить и продолжить». До этого момента изменения не записаны.';
   if(withPhotos&&step&&!review)$('hint').textContent+=' Enter запускает съёмку.';
   $('invalid').textContent='';
   $('prev').hidden=!step;
-  $('next').textContent=review?'Следующий товар':'Далее ↵';
+  $('next').textContent=review?(withPhotos?'Сохранить и продолжить':'Следующий товар'):'Далее ↵';
   field.hidden=review;
   field.inputMode=step&&cm?'decimal':'numeric';
   field.value=step?sizes[step-1]??'':barcode;
@@ -445,18 +573,34 @@ $('reconnect').onclick=async()=>{
 };
 $('quit').onclick=()=>job?cancel('Съёмка отменена'):$('measure').close();
 $('measure').oncancel=e=>{
+  if(pending)return e.preventDefault();
   if(job){e.preventDefault();cancel('Съёмка отменена')}
 };
 $('prev').onclick=()=>showStep(step-1);
 field.oninput=()=>$('invalid').textContent='';
-$('entry').onsubmit=event=>{
+$('entry').onsubmit=async event=>{
   event.preventDefault();
   if(job)return;
-  if(step===4)return beginProduct();
+  if(pending)return;
+  if(step===4)return withPhotos?saveProduct():beginProduct();
   const raw=field.value;
   if(step===0){
     if(!/^\d{13}$/.test(raw))
       return rejectInput('ШК должен содержать ровно 13 цифр. Повторите сканирование.');
+    if(withPhotos&&raw!==barcode){
+      lockEntry(true);
+      try{
+        const old=await productTransaction(raw);
+        if(old&&!await confirmReplacement(old)){
+          lockEntry(false);
+          return beginProduct();
+        }
+        revision=old?.revision;
+      }catch(error){
+        lockEntry(false);
+        return rejectInput(storageMessage(error));
+      }finally{lockEntry(false)}
+    }
     if(raw!==barcode){sizes=[];photos=[]}
     barcode=raw;
     sound('ready');
