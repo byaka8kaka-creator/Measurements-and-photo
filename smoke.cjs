@@ -4,9 +4,7 @@ const assert=require('node:assert/strict');
  const browser=await chromium.launch({executablePath:process.env.CHROME||undefined});
  try{
  const page=await browser.newPage();
- await page.route('http://localhost/vendor/*.js',r=>r.fulfill({path:new URL(r.request().url()).pathname.slice(1),contentType:'application/javascript'}));
- await page.route('http://localhost/vendor/xlsx.full.min.js',r=>r.fulfill({path:'vendor/xlsx.full.min.js',contentType:'application/javascript'}));
- await page.route('http://localhost/',r=>r.fulfill({path:'Camera.html',contentType:'text/html'})); await page.goto('http://localhost/');
+ const dir=await require('./harness.cjs')(page);
  await page.addInitScript(()=>{
    window.tones=[];const original=OscillatorNode.prototype.start;OscillatorNode.prototype.start=function(...args){window.tones.push(this.frequency.value);return original.apply(this,args)};
    navigator.mediaDevices.getDisplayMedia=async()=>{
@@ -21,7 +19,7 @@ const assert=require('node:assert/strict');
  await page.click('#settings');await page.fill('#editdelay','31');await page.click('#apply');
  assert.match(await page.innerText('#error'),/Таймер/);
  await page.fill('#editdelay','2,5');await page.selectOption('#unit','см');await page.uncheck('#tick');await page.click('#apply');
- await page.reload();assert.match(await page.innerText('#summary'),/2,5 с.*см.*3.4/);
+ await page.reload();await page.waitForSelector('main:not([inert])');assert.match(await page.innerText('#summary'),/2,5 с.*см.*3.4/);
  async function enter(text,invalid=false){
    assert(await page.evaluate(()=>document.activeElement.id==='value'));
    await page.keyboard.type(text);
@@ -119,12 +117,11 @@ const assert=require('node:assert/strict');
  await page.waitForSelector('#next:enabled');await page.click('#quit');
  assert.equal((await stored()).revision,old.revision);
  await page.click('#scan');await duplicate('yes');
- await page.evaluate(()=>{
-   const put=IDBObjectStore.prototype.put;
-   IDBObjectStore.prototype.put=function(...args){
-     IDBObjectStore.prototype.put=put;
-     const req=put.apply(this,args);this.transaction.abort();return req;
-   };
+ await page.route('**/api/product',async route=>{
+   if(route.request().postDataJSON().replacement){
+     await route.fulfill({status:400,body:'Тест ошибки записи'});
+     await page.unroute('**/api/product');
+   }else await route.continue();
  });
  for(const size of ['40','50','60']){
    await page.fill('#value',size);await page.keyboard.press('Enter');
@@ -150,6 +147,10 @@ const assert=require('node:assert/strict');
  },{code,firstRevision});
  assert(stale);
  assert.deepEqual(await stored(),latest);
- console.log('PASS');
+ const fs=require('node:fs');
+ const files=fs.readdirSync(dir,{recursive:true}).filter(name=>name.endsWith('.jpg'));
+ assert.equal(files.length,3);
+ console.log('PASS',files);
+
  }finally{await browser.close()}
 })();

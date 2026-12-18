@@ -4,33 +4,21 @@ const assert=require('node:assert/strict');
  const browser=await chromium.launch({executablePath:process.env.CHROME||undefined});
  try{
   const page=await browser.newPage();
- await page.route('http://localhost/vendor/*.js',r=>r.fulfill({path:new URL(r.request().url()).pathname.slice(1),contentType:'application/javascript'}));
- await page.route('http://localhost/vendor/xlsx.full.min.js',r=>r.fulfill({path:'vendor/xlsx.full.min.js',contentType:'application/javascript'}));
-  page.setDefaultTimeout(5000);
-  await page.route('http://localhost/',r=>r.fulfill({path:'Camera.html',contentType:'text/html'}));
-  await page.route('http://localhost/old',r=>r.fulfill({contentType:'text/html',body:'<title>0.5</title>'}));
-  await page.goto('http://localhost/old');
-  await page.evaluate(()=>new Promise((resolve,reject)=>{
-    const req=indexedDB.open('MeasurementsAndPhoto',1);
-    req.onupgradeneeded=()=>req.result.createObjectStore('products',{keyPath:'barcode'});
-    req.onsuccess=()=>{
-      const db=req.result;
-      const tx=db.transaction('products','readwrite');
-      const url=document.createElement('canvas').toDataURL('image/jpeg');
-      for(let i=1;i<=27;i++){
-        const savedAt=i===27?new Date():new Date(2020,0,i,23,59);
-        tx.objectStore('products').put({barcode:String(i).padStart(13,'0'),unit:i===1?'см':'мм',sizes:['1','2','3'],savedAt,revision:'old',photos:[1,2,3].map(stamp=>({url,stamp}))});
-      }
-      tx.oncomplete=()=>{db.close();resolve()};
-      tx.onabort=()=>reject(tx.error);
-    };
-  }));
-  await page.goto('http://localhost/');
+  await require('./harness.cjs')(page);
+  await page.evaluate(async()=>{
+    const url=document.createElement('canvas').toDataURL('image/jpeg');
+    for(let i=1;i<=27;i++){
+      const savedAt=i===27?new Date():new Date(2020,0,i,23,59);
+      const barcode=String(i).padStart(13,'0');
+      await productTransaction(barcode,{barcode,unit:i===1?'см':'мм',sizes:['1','2','3'],savedAt,revision:'old',photos:[1,2,3].map(n=>({url,stamp:String(n)}))});
+    }
+  });
+  await page.reload();
   await page.waitForFunction(()=>document.querySelector('#stats').innerText.includes('27'));
   assert.match(await page.innerText('#stats'),/· 1 .*27/);
   const code='0000000000001';
   const original=await page.evaluate(code=>productTransaction(code),code);
-  const XLSX=require('./vendor/xlsx.full.min.js');
+  const XLSX=require('./assets/xlsx.full.min.js');
   async function load(type,rows){
     const book=XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet(rows),'Товары');
@@ -98,7 +86,7 @@ const assert=require('node:assert/strict');
     const [file]=await Promise.all([page.waitForEvent('download'),page.click('#runExport')]);
     return require('fs').readFileSync(await file.path());
   }
-  const {unzipSync}=require('./vendor/fflate.js');
+  const {unzipSync}=require('./assets/fflate.js');
   const files=unzipSync(await download());
   assert.equal(Object.keys(files).length,7);
   const bytes=files['Measurements.xlsx'];

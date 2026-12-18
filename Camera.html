@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Замеры и фото · 0.8</title>
+<title>Замеры и фото · 1.0</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#101921;color:#eff6fa;font:16px 'Segoe UI',sans-serif}
@@ -30,7 +30,7 @@ dialog::backdrop{background:#060d16cc}
 input[type=checkbox]{width:20px;height:20px;accent-color:#65e4c4}
 select{background:#101921;color:white;font:inherit;padding:8px;border-radius:8px}
 h2{margin:0 0 16px}
-#home{margin:8vh auto;max-width:760px;padding:4vw;background:linear-gradient(125deg,#203849,#172531)}
+#home{margin:3vh auto;max-width:820px;padding:clamp(20px,3vw,40px);background:linear-gradient(125deg,#203849,#172531)}
 #home h2{font-size:clamp(28px,4vw,46px);margin-top:20px}
 #home button{padding:18px 24px}
 #summary,#connection{color:#65e4c4}
@@ -77,9 +77,11 @@ tbody tr:hover{background:#243a49}
 #pattern{width:100%}
 #options select{max-width:70%}
 #exampleName{overflow-wrap:anywhere}
+.actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px}
+#folder{user-select:all}
 </style>
 <main>
-<header><h1>Замеры и фото <small> / 0.8</small></h1>
+<header><h1>Замеры и фото <small> / 1.0</small></h1>
 <div class="row"><small id="connection">Окно не выбрано</small><button id="back" hidden>Главная</button><button id="settings">Настройки</button></div></header>
 <p id="warning" role="alert"></p>
 <article id="home">
@@ -87,10 +89,17 @@ tbody tr:hover{background:#243a49}
 <h2>Замеры товара</h2>
 <p>Сначала откройте «Проверка камеры», выберите окно и выделите область. Вернитесь на главную для сканирования. После каждого размера программа сделает снимок.</p>
 <div id="summary"></div>
-<div class="row"><button class="primary" id="scan">Сканирование товара →</button><button id="open">Проверка камеры</button></div>
-<button id="importLinks">Загрузка связок Excel</button><p id="stats" role="status">Загрузка статистики…</p><p class="row"><button id="browse">Сохранённые товары</button><button id="lookup">Найти товар по ШК</button></p>
-<small>Карточки хранятся на этом ПК в профиле браузера. Очистка данных сайтов может удалить базу.</small>
-<p><button id="practice">Проверить ввод без камеры</button></p></article>
+<div class="actions">
+  <button class="primary" id="scan">Сканирование товара →</button>
+  <button id="open">Проверка камеры</button>
+  <button id="browse">Сохранённые товары</button>
+  <button id="lookup">Найти товар по ШК</button>
+  <button id="importLinks">Загрузка связок Excel</button>
+  <button id="practice">Проверить ввод без камеры</button>
+</div>
+<p id="stats" role="status">Загрузка статистики…</p>
+<small id="folder" style="overflow-wrap:anywhere">Открытие рабочей папки…</small>
+</article>
 <dialog id="duplicate">
   <h2>Товар уже сохранён</h2>
   <p id="existing"></p>
@@ -251,9 +260,9 @@ tbody tr:hover{background:#243a49}
 </aside>
 </section></div>
 </main>
-<script src="vendor/exceljs.min.js"></script>
-<script src="vendor/fflate.js"></script>
-<script src="vendor/xlsx.full.min.js"></script>
+<script src="assets/exceljs.min.js"></script>
+<script src="assets/fflate.js"></script>
+<script src="assets/xlsx.full.min.js"></script>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
@@ -303,14 +312,14 @@ function fill(values,t,d){
 $('settings').onclick=()=>{fill(prefs,$('timer').value,$('delay').value);$('prefs').showModal()};
 $('defaults').onclick=()=>fill(defaults,5,0);
 $('dismiss').onclick=()=>$('prefs').close();
-$('apply').onclick=()=>{
+$('apply').onclick=async()=>{
   const t=$('edittimer').value,d=$('editdelay').value.trim();
   if(!valid(t,d)){
     $('error').textContent='Таймер 1–30 с, коррекция 0–30 с с шагом 0,1 с';return;
   }
   $('timer').value=t;$('delay').value=d;prefs.unit=$('unit').value;
   for(const key of ['auto',...Object.keys(signals)])prefs[key]=$(key).checked;
-  remember();summary();$('prefs').close();
+  await remember();summary();$('prefs').close();
 };
 $('listen').onclick=async()=>{
   $('listen').disabled=true;
@@ -324,19 +333,39 @@ $('listen').onclick=async()=>{
   $('listen').disabled=false;
   if(Object.keys(signals).some(key=>$(key).checked))$('error').textContent='';
 };
-try {
-  const stored=JSON.parse(localStorage.camera01); for(const key of Object.keys(defaults)){
-    if(typeof stored[key]===typeof defaults[key])prefs[key]=stored[key];
+async function api(action,body={}){
+  const res=await fetch('api/'+action,{method:'POST',headers:{'X-Measurements':'1','Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(!res.ok)throw Error((await res.text()).trim());
+  return res.json();
+}
+const session=new EventSource('session');
+session.onerror=()=>{$('warning').textContent='Нет связи с приложением. Если связь не восстановится, запустите Measurements.exe заново.'};
+session.onopen=()=>{$('warning').textContent=''};
+document.querySelector('main').inert=true;
+async function initialize(){
+  const {folder,prefs:stored}=await api('data');
+  $('folder').textContent='Рабочая папка · '+folder;
+  if(stored){
+    for(const key of Object.keys(defaults)){
+      if(typeof stored[key]===typeof defaults[key])prefs[key]=stored[key];
+    }
+    if(valid(stored.timer,stored.delay)){
+      $('timer').value=stored.timer;
+      $('delay').value=stored.delay;
+    }
+    if(Array.isArray(stored.crop)&&stored.crop.length===4)crop=stored.crop;
   }
-  if(valid(stored.timer,stored.delay)){
-    $('timer').value=stored.timer;
-    $('delay').value=stored.delay;
-  }
-  if(Array.isArray(stored.crop)&&stored.crop.length===4)crop=stored.crop;
-} catch {}
-summary();
+  summary();
+  await dictionaryReady;
+  document.querySelector('main').inert=false;
+}
+let writes=Promise.resolve();
 function remember(){
-  try {localStorage.camera01=JSON.stringify({...prefs,timer:$('timer').value,delay:$('delay').value,crop})} catch {$('warning').textContent="Настройки доступны только до закрытия страницы"}
+  const preferences={...prefs,timer:$('timer').value,delay:$('delay').value,crop};
+  writes=writes.then(()=>api('preferences',{preferences})).catch(error=>{
+    $('warning').textContent='Настройки не сохранены. '+error.message;
+  });
+  return writes;
 }
 function statusText(message){$('status').textContent=message}
 function controls(){
@@ -514,39 +543,12 @@ function attachPhoto(line,i){
 }
 
 let revision, pending=false;
-function openDatabase(){
-  return new Promise((resolve,reject)=>{
-    const request=indexedDB.open('MeasurementsAndPhoto',2);
-    request.onupgradeneeded=event=>{
-      const store=event.oldVersion===0?request.result.createObjectStore('products',{keyPath:'barcode'}):request.transaction.objectStore('products');
-      store.createIndex('summary',['savedAt','unit','sizes']);
-    };
-    request.onerror=()=>reject(request.error);
-    request.onsuccess=()=>resolve(request.result);
-  });
-}
-
-// Compare the revision and replace the entire product in one transaction.
-async function productTransaction(code, replacement, expected){
-  const db=await openDatabase();
-  try{
-    return await new Promise((resolve,reject)=>{
-      const tx=db.transaction('products',replacement?'readwrite':'readonly',{durability:'strict'});
-      const store=tx.objectStore('products');
-      const read=store.get(code);
-      let conflict=false;
-      tx.oncomplete=()=>resolve(read.result);
-      tx.onabort=()=>reject(conflict?new Error('Карточка изменилась в другой вкладке. Повторите сканирование.'):tx.error||new Error('Запись прервана'));
-      if(replacement)read.onsuccess=()=>{
-        if(read.result?.revision!==expected){
-          conflict=true;
-          tx.abort();
-          return;
-        }
-        store.put(replacement);
-      };
-    });
-  }finally{db.close()}
+async function productTransaction(code,replacement,expected){
+  const result=await api('product',{code,replacement,expected});
+  if(!result||replacement)return;
+  result.savedAt=new Date(result.savedAt);
+  if(result.editedAt)result.editedAt=new Date(result.editedAt);
+  return result;
 }
 
 function lockEntry(value){
@@ -554,7 +556,7 @@ function lockEntry(value){
   $('entry').inert=value;
 }
 function storageMessage(error){
-  if(error.name==='QuotaExceededError')return 'Недостаточно места в хранилище браузера.';
+
   return error.name==='Error'?error.message:'Проверьте доступ к локальной базе и свободное место ('+error.name+').';
 }
 async function saveProduct(){
@@ -590,38 +592,11 @@ function confirmReplacement(old){
 function describe(record){
   return 'ШК '+record.barcode+identity(record.barcode)+' · '+record.savedAt.toLocaleString('ru-RU')+' · '+record.sizes.join(' × ')+' '+record.unit+' (Ш × В × Г)';
 }
-// The dictionary is independent of the product database and its photo records.
 let links=new Map(),linkVersion;
 async function dictionary(changes){
-  const db=await new Promise((resolve,reject)=>{
-    const req=indexedDB.open('MeasurementsDictionary',1);
-    req.onupgradeneeded=()=>req.result.createObjectStore('dictionary');
-    req.onerror=()=>reject(req.error);
-    req.onsuccess=()=>resolve(req.result);
-  });
-  try{
-    await new Promise((resolve,reject)=>{
-      const tx=db.transaction('dictionary',changes?'readwrite':'readonly',{durability:'strict'});
-      const store=tx.objectStore('dictionary');
-      const read=store.get('current');
-      let state,conflict=false;
-      read.onsuccess=()=>{
-        state=read.result||{entries:new Map()};
-        if(!changes)return;
-        if(state.version!==linkVersion){
-          conflict=true;tx.abort();return;
-        }
-        for(const {code,sku,name} of changes)state.entries.set(code,{sku,name});
-        state.version=crypto.randomUUID();
-        store.put(state,'current');
-      };
-      tx.oncomplete=()=>{
-        links=state.entries;linkVersion=state.version;
-        resolve();
-      };
-      tx.onabort=()=>reject(conflict?new Error('Справочник изменён. Откройте импорт заново.'):tx.error||new Error('Сбой справочника'));
-    });
-  }finally{db.close()}
+  const state=await api('links',{expected:linkVersion,changes});
+  links=new Map(Object.entries(state.entries));
+  linkVersion=state.version;
 }
 const dictionaryReady=dictionary().catch(error=>{
   $('warning').textContent='Справочник недоступен. '+storageMessage(error);
@@ -733,7 +708,7 @@ $('excel').onchange=async()=>{
   clearPreview();$('mapping').hidden=true;
   const file=$('excel').files[0];
   if(!file)return;
-  if(!window.XLSX){$('report').textContent='Поместите папку vendor рядом с Camera.html.';return}
+  if(!window.XLSX){$('report').textContent='Ошибка загрузки Excel. Переустановите приложение.';return}
   $('excel').disabled=true;
   try{
     if(!/\.xlsx?$/i.test(file.name)||file.size>32*1024*1024)throw Error();
@@ -771,34 +746,15 @@ $('downloadReport').onclick=()=>{
   link.download='import.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),10000);
 };
 
-function midnight(date){
-  return new Date(date.getFullYear(),date.getMonth(),date.getDate());
-}
 function dateKey(date){
   return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
 }
-async function readIndex(action){
-  const db=await openDatabase();
-  try{
-    return await new Promise((resolve,reject)=>{
-      const tx=db.transaction('products','readonly');
-      const index=tx.objectStore('products').index('summary');
-      const result=action(index);
-      tx.oncomplete=()=>resolve(result);
-      tx.onabort=()=>reject(tx.error||new Error('Чтение прервано'));
-    });
-  }finally{db.close()}
-}
 let lastDay;
 async function counters(){
-  const today=midnight(new Date());
-  const tomorrow=new Date(today);
-  tomorrow.setDate(today.getDate()+1);
+  const today=new Date();
   try{
-    const [all,current]=await readIndex(index=>[
-      index.count(),index.count(IDBKeyRange.bound([today],[tomorrow],false,true))
-    ]);
-    $('stats').textContent='Сегодня измерено · '+current.result+'     Всего товаров · '+all.result;
+    const [all,current]=await api('counts');
+    $('stats').textContent='Сегодня измерено · '+current+'     Всего товаров · '+all;
     lastDay=dateKey(today);
   }catch(error){$('stats').textContent=storageMessage(error)}
 }
@@ -1066,18 +1022,10 @@ $('browse').onclick=async()=>{
   $('matches').textContent='Загрузка…';
   try{
     await dictionaryReady;
-    catalog=await readIndex(index=>{
-      const list=[];
-      const request=index.openKeyCursor(null,'prev');
-      request.onsuccess=()=>{
-        const cursor=request.result;
-        if(!cursor)return;
-        const [date,unit,sizes]=cursor.key;
-        list.push({code:cursor.primaryKey,date,unit,sizes,day:dateKey(date)});
-        cursor.continue();
-      };
-      return list;
-    });
+    catalog=(await api('list')).map(({barcode:code,unit,sizes,savedAt})=>{
+      const date=new Date(savedAt);
+      return {code,unit,sizes,date,day:dateKey(date)};
+    }).sort((a,b)=>b.date-a.date);
     filterList();
   }catch(error){$('matches').textContent=storageMessage(error)}
 };
@@ -1257,7 +1205,8 @@ $('entry').onsubmit=async event=>{
     if(withPhotos&&raw!==barcode){
       lockEntry(true);
       try{
-        const old=await productTransaction(raw);
+        const old=await api('metadata',{code:raw});
+        if(old)old.savedAt=new Date(old.savedAt);
         if(old&&!await confirmReplacement(old)){
           lockEntry(false);
           return beginProduct();
@@ -1287,4 +1236,5 @@ $('entry').onsubmit=async event=>{
   }
   showStep(step+1);
 };
+initialize().catch(()=>{$('warning').textContent='Откройте приложение через Measurements.exe.'});
 </script></html>
