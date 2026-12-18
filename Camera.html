@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Замеры и фото · 0.7</title>
+<title>Замеры и фото · 0.8</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#101921;color:#eff6fa;font:16px 'Segoe UI',sans-serif}
@@ -54,7 +54,7 @@ h2{margin:0 0 16px}
 #stats{white-space:pre-wrap;color:#65e4c4}
 #catalog{width:min(1120px,96vw)}
 #archive{width:min(920px,96vw)}
-#filters label{gap:8px}
+#filters label{gap:8px}#filters input[type=checkbox]{width:20px}
 #filters input,#fields input{width:170px}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 th,td{text-align:left;padding:10px;white-space:nowrap;border-bottom:1px solid #33495c}
@@ -69,9 +69,17 @@ tbody tr:hover{background:#243a49}
 #mapping label{gap:10px}
 #mapping select{max-width:220px}
 #preview td{white-space:normal;overflow-wrap:anywhere;max-width:300px}
+#exporter{width:min(720px,96vw)}
+#options{border:none;padding:0;min-width:0}
+#options label{gap:10px;margin:9px 0}
+#fields8{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:0 20px}
+#options summary{cursor:pointer;color:#65e4c4;padding:10px 0;border-top:1px solid #456077}
+#pattern{width:100%}
+#options select{max-width:70%}
+#exampleName{overflow-wrap:anywhere}
 </style>
 <main>
-<header><h1>Замеры и фото <small> / 0.7</small></h1>
+<header><h1>Замеры и фото <small> / 0.8</small></h1>
 <div class="row"><small id="connection">Окно не выбрано</small><button id="back" hidden>Главная</button><button id="settings">Настройки</button></div></header>
 <p id="warning" role="alert"></p>
 <article id="home">
@@ -116,18 +124,58 @@ tbody tr:hover{background:#243a49}
  </table></div>
  <div class="row"><button id="commitLinks" class="primary" disabled>Загрузить</button><button id="downloadReport" disabled>Скачать отчёт CSV</button></div>
 </dialog>
+<dialog id="exporter">
+ <h2>Выгрузка данных</h2>
+ <fieldset id="options">
+  <label>Товары<select id="scope"></select></label>
+  <div class="row">
+   <label>Excel <input id="book" type="checkbox" checked></label>
+   <label>Фото JPEG <input id="pictures" type="checkbox" checked></label>
+   <label>ZIP <input id="bundle" type="checkbox" checked></label>
+  </div>
+  <details open id="excelOptions"><summary>Столбцы Excel</summary>
+   <div id="fields8"></div>
+   <div class="row">
+    <label>Размеры <select id="lengthUnit"><option>мм</option><option>см</option></select></label>
+    <label>Объём <select id="volumeUnit"><option>см³</option><option>л</option><option>м³</option></select></label>
+   </div>
+  </details>
+  <details open id="photoOptions"><summary>Названия JPEG</summary>
+   <label>Формат<select id="naming">
+    <option>{ШК}_{Параметр}</option><option>{Артикул}_{Параметр}</option>
+    <option>{Наименование}_{Параметр}</option><option>{Артикул}_{ШК}_{Параметр}</option>
+    <option>{Артикул}_{Наименование}_{Параметр}</option><option>{Артикул}_{Номер}</option>
+    <option value="custom">Свой шаблон</option>
+   </select></label>
+   <input id="pattern" aria-label="Шаблон имени" value="{Артикул}_{ШК}_{Параметр}_{Значение}" hidden>
+   <small>{ШК} · {Артикул} · {Наименование} · {Параметр} · {Номер} · {Значение} · {Ед}</small>
+   <p id="exampleName"></p>
+  </details>
+  <small>Фото выгружаются в ZIP. Для работы ссылок распакуйте архив целиком.</small>
+ </fieldset>
+ <p id="exportStatus" role="status"></p>
+ <div class="row"><button id="leaveExport">Закрыть</button><button class="primary" id="runExport">Выгрузить</button></div>
+</dialog>
 <dialog id="catalog">
   <div class="row"><h2>Сохранённые товары</h2><form method="dialog"><button>Закрыть</button></form></div>
   <form class="row" id="filters">
     <label>Поиск <input id="query" placeholder="ШК, артикул, название" autofocus autocomplete="off"></label>
     <label>С <input type="date" id="since"></label>
     <label>По <input type="date" id="until"></label>
-    <button class="primary">Найти</button>
+    <label>Без связок <input type="checkbox" id="unlinked"></label><button class="primary">Найти</button>
     <button type="button" id="clearFilters">Сбросить</button>
   </form>
-  <p id="matches" role="status"></p>
+  <details><summary style="cursor:pointer">Отметить товары по списку из Excel</summary>
+   <p>Первый столбец первого листа, по одному значению в строке. Отметки заменяются среди всех товаров, независимо от фильтра.</p>
+   <div class="row"><select id="listKey" aria-label="Поиск по списку"><option>ШК</option><option>Артикул</option></select>
+    <input id="listFile" style="width:280px" type="file" accept=".xls,.xlsx">
+    <button id="markList">Отметить</button></div>
+   <p id="listResult" role="status"></p>
+  </details>
+  <div class="row"><p id="matches" role="status"></p><small id="selection"></small>
+  <button id="unmark">Снять отметки</button><button class="primary" id="export">Выгрузить</button></div>
   <div style="overflow:auto;max-height:53vh">
-    <table><thead><tr><th>Штрихкод</th><th>Артикул</th><th>Наименование</th><th>Дата замера</th><th>Ширина</th><th>Высота</th><th>Глубина</th><th>Ед.</th><th>Карточка</th></tr></thead>
+    <table><thead><tr><th>Выбор</th><th>Штрихкод</th><th>Артикул</th><th>Наименование</th><th>Дата замера</th><th>Ширина</th><th>Высота</th><th>Глубина</th><th>Ед.</th><th>Карточка</th></tr></thead>
     <tbody id="rows"></tbody></table>
   </div>
   <div class="row"><button id="earlier">← Назад</button><small id="range"></small><button id="later">Далее →</button></div>
@@ -203,6 +251,8 @@ tbody tr:hover{background:#243a49}
 </aside>
 </section></div>
 </main>
+<script src="vendor/exceljs.min.js"></script>
+<script src="vendor/fflate.js"></script>
 <script src="vendor/xlsx.full.min.js"></script>
 <script>
 'use strict';
@@ -636,6 +686,10 @@ function preview(){
   $('commitLinks').disabled=!changes.length;
   $('downloadReport').disabled=!reportRows.length;
 }
+function cellText(cell){
+  const display=XLSX.utils.format_cell(cell).trim();
+  return cell.t==='n'&&Number.isInteger(cell.v)&&!/^0\d+$/.test(display)?String(cell.v):display;
+}
 function mapSheet(){
   clearPreview();
   const sheet=workbook.Sheets[$('sheet').value];
@@ -650,8 +704,7 @@ function mapSheet(){
       const cell=sheet[XLSX.utils.encode_cell({r:i,c:j})];
       if(!cell||cell.t==='e')continue;
       // Use the raw integer for scientific notation, preserve explicit zero padding.
-      const display=XLSX.utils.format_cell(cell).trim();
-      row[j]=cell.t==='n'&&Number.isInteger(cell.v)&&!/^0\d+$/.test(display)?String(cell.v):display;
+      row[j]=cellText(cell);
     }
     rows7.push(row);
   }
@@ -755,15 +808,233 @@ setInterval(()=>{if(lastDay!==dateKey(new Date()))counters()},60000);
 
 let catalog=[],offset=0;
 const pageSize=25;
+$('markList').onclick=async()=>{
+  const file=$('listFile').files[0];
+  const message=$('listResult');
+  if(!file||file.size>32*1024*1024){message.textContent='Выберите файл Excel до 32 МБ.';return}
+  $('markList').disabled=true;
+  const sku=$('listKey').value==='Артикул';
+  try{
+    const book=XLSX.read(await file.arrayBuffer(),{type:'array',sheets:0,cellHTML:false});
+    const sheet=book.Sheets[book.SheetNames[0]];
+    const last=XLSX.utils.decode_range(sheet['!ref']||'A1').e.r+1;
+    if(last>100000)throw Error('Слишком много строк');
+    const keys=new Set();
+    for(let i=1;i<=last;i++){
+      const cell=sheet['A'+i];
+      if(!cell)continue;
+      const value=cellText(cell).toLowerCase();
+      if(value&&!(i===1&&/^(шк|штрихкод|артикул|sku|barcode)$/.test(value)))keys.add(value);
+    }
+    const found=new Set();
+    chosen.clear();
+    for(const item of catalog){
+      const key=sku?links.get(item.code)?.sku.toLowerCase():item.code;
+      if(keys.has(key)){chosen.add(item.code);found.add(key)}
+    }
+    message.textContent='Отмечено товаров · '+chosen.size+'   Не найдено значений · '+(keys.size-found.size);
+    renderList();
+  }catch{message.textContent='Проверьте файл и первый столбец. Допустимо до 100 000 строк.'}
+  finally{$('markList').disabled=false}
+};
+
+const chosen=new Set();
+let filtered=[];
+function selectionCount(){
+  $('selection').textContent='Отмечено · '+chosen.size;
+  $('export').disabled=!filtered.length&&!chosen.size;
+}
+const columnNames=['ШК','Артикул','Наименование',...dimensions,'Ед.','Дата','Время','Объём','Имена файлов','Ссылки на фото','Миниатюры'];
+const checks=columnNames.map((name,i)=>{
+  const label=document.createElement('label');
+  label.textContent=name;
+  const input=document.createElement('input');
+  input.type='checkbox';input.checked=i<9||i===11;
+  label.append(input);$('fields8').append(label);
+  return input;
+});
+function exportItems(){
+  return $('scope').value==='marked'?catalog.filter(r=>chosen.has(r.code)):filtered;
+}
+function measures(item,unit){
+  // Integer tenths of a millimetre avoid rounding dimensions during conversion.
+  const tenths=item.sizes.map(v=>Math.round(Number(v.replace(',','.'))*(item.unit==='см'?100:10)));
+  return {values:tenths.map(x=>x/(unit==='см'?100:10)),volume:tenths.reduce((a,b)=>a*b,1)};
+}
+function photoName(item,i,value,used){
+  const mapping=links.get(item.code);
+  const vars={'ШК':item.code,'Артикул':mapping?.sku||item.code,'Наименование':mapping?.name||item.code,
+    'Параметр':dimensions[i],'Номер':i+1,'Значение':value,'Ед':$('lengthUnit').value};
+  const format=$('naming').value==='custom'?$('pattern').value.trim():$('naming').value;
+  if(!format||/[{}]/.test(format.replace(/\{(ШК|Артикул|Наименование|Параметр|Номер|Значение|Ед)\}/g,'')))
+    throw Error('Проверьте шаблон имени файла.');
+  let base=Array.from(format.replace(/\{([^{}]+)\}/g,(_,key)=>vars[key])
+    .replace(/[\\/:*?"<>|#%\x00-\x1f]/g,'_').trim()).slice(0,95).join('').replace(/[ .]+$/,'')||item.code;
+  if(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(base))base='_'+base;
+  let name=base+'.jpg',n=1;
+  while(used.has(name.toUpperCase()))name=base+'_'+item.code+'_'+(n++)+'.jpg';
+  used.add(name.toUpperCase());
+  return name;
+}
+function adjustExport(){
+  const pictures=$('pictures').checked,book=$('book').checked;
+  $('bundle').disabled=pictures;
+  if(pictures)$('bundle').checked=true;
+  $('excelOptions').hidden=!book;
+  $('photoOptions').hidden=!pictures&&!(book&&checks[10].checked);
+  checks[11].disabled=!pictures;
+  $('pattern').hidden=$('naming').value!=='custom';
+  $('runExport').disabled=!pictures&&!book;
+  $('exportStatus').textContent='';
+  const item=exportItems()[0];
+  if(item&&!$('photoOptions').hidden){
+    try{
+      $('exampleName').textContent=photoName(item,0,measures(item,$('lengthUnit').value).values[0],new Set());
+    }catch(error){$('exampleName').textContent=error.message;$('runExport').disabled=true}
+  }
+}
+$('options').oninput=adjustExport;
+$('export').onclick=()=>{
+  const scope=$('scope');
+  scope.replaceChildren();
+  if(chosen.size)scope.add(new Option('Отмеченные на всех страницах · '+chosen.size,'marked'));
+  if(filtered.length)scope.add(new Option('Все по фильтру · '+filtered.length,'filter'));
+  if(!$('lengthUnit').dataset.initial){$('lengthUnit').value=prefs.unit;$('lengthUnit').dataset.initial='1'}
+  adjustExport();$('exporter').showModal();
+};
+
+async function thumbnail(url){
+  const image=new Image();image.src=url;await image.decode();
+  const canvas=document.createElement('canvas');
+  canvas.width=144;canvas.height=96;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='white';ctx.fillRect(0,0,144,96);
+  const ratio=Math.min(144/image.width,96/image.height);
+  const w=image.width*ratio,h=image.height*ratio;
+  ctx.drawImage(image,(144-w)/2,(96-h)/2,w,h);
+  return canvas.toDataURL('image/jpeg',.8);
+}
+function packedFiles(){
+  const parts=[];
+  let bytes=0,count=0;
+  const zip=new fflate.Zip((error,data)=>{
+    if(error)throw error;
+    parts.push(data);
+  });
+  return {
+    add(name,data){
+      bytes+=data.length;
+      if(++count>65000||bytes>1500000000)throw Error('Архив слишком большой. Сократите период выгрузки.');
+      const entry=new fflate.ZipPassThrough(name);
+      zip.add(entry);entry.push(data,true);
+    },
+    finish(){zip.end();return new Blob(parts,{type:'application/zip'})}
+  };
+}
+let exporting=false,stopExport=false;
+$('exporter').oncancel=e=>{if(exporting){e.preventDefault();stopExport=true}};
+$('leaveExport').onclick=()=>{if(exporting)stopExport=true;else $('exporter').close()};
+$('runExport').onclick=async()=>{
+  if(exporting)return;
+  exporting=true;stopExport=false;
+  $('options').disabled=$('runExport').disabled=true;
+  $('leaveExport').textContent='Отменить';
+  const status=$('exportStatus');
+  try{
+    const items=exportItems(),unit=$('lengthUnit').value,volumeUnit=$('volumeUnit').value;
+    const pictures=$('pictures').checked;
+    const book=$('book').checked?new ExcelJS.Workbook():null;
+    const sheet=book?.addWorksheet('Замеры',{views:[{state:'frozen',ySplit:1}]});
+    const zip=$('bundle').checked?packedFiles():null;
+    const cols=[];
+    if(book){
+      checks.forEach((box,k)=>{
+        if(!box.checked||box.disabled)return;
+        const suffix=k===9?', '+volumeUnit:k>=3&&k<=5?', '+unit:'';
+        const title=columnNames[k]+suffix;
+        if(k<10)cols.push({k,title});
+        else dimensions.forEach((dim,i)=>cols.push({k,i,title:title+' · '+dim}));
+      });
+      if(!cols.length)throw Error('Отметьте столбцы для Excel.');
+      sheet.columns=cols.map(({title,k})=>({header:title,width:k===2||k===10?38:k>=11?26:19}));
+      const header=sheet.getRow(1);
+      header.height=32;
+      header.eachCell(cell=>{
+        cell.font={bold:true,color:{argb:'FFFFFFFF'}};
+        cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF174D55'}};
+        cell.alignment={wrapText:true,vertical:'middle'};
+      });
+      sheet.autoFilter={from:{row:1,column:1},to:{row:1,column:cols.length}};
+    }
+    const mini=cols.some(c=>c.k===12),used=new Set();
+    for(let n=0;n<items.length;n++){
+      if(stopExport)return;
+      const item=items[n],info=links.get(item.code);
+      status.textContent='Подготовка · '+(n+1)+' из '+items.length;
+      const record=pictures||mini?await productTransaction(item.code):null;
+      if((pictures||mini)&&record?.photos?.length!==3)throw Error('Нет комплекта фото для '+item.code);
+      const {values,volume}=measures(record||item,unit);
+      const date=record?.savedAt||item.date;
+      const fields=[item.code,info?.sku||'',info?.name||'',...values,unit,date.toLocaleDateString('ru-RU'),date.toLocaleTimeString('ru-RU'),
+        volume/({'см³':1e6,'л':1e9,'м³':1e12}[volumeUnit])];
+      const names=pictures||cols.some(c=>c.k===10)?values.map((v,i)=>photoName(item,i,v,used)):[];
+      if(pictures)record.photos.forEach(({url},i)=>{
+        zip.add('Photos/'+names[i],Uint8Array.from(atob(url.split(',')[1]),ch=>ch.charCodeAt(0)));
+      });
+      if(sheet){
+        const row=sheet.addRow(cols.map(({k,i})=>{
+          if(k===10)return names[i];
+          if(k===11)return {text:'Открыть JPEG',hyperlink:'Photos/'+encodeURIComponent(names[i])};
+          return fields[k]??null;
+        }));
+        if(mini)row.height=78;
+        for(const [j,col] of cols.entries()){
+          const cell=row.getCell(j+1);
+          cell.alignment={vertical:'middle'};
+          if(col.k===11)cell.font={underline:true,color:{argb:'FF1668AC'}};
+          if(col.k===12){
+            const base64=await thumbnail(record.photos[col.i].url);
+            const id=book.addImage({base64,extension:'jpeg'});
+            sheet.addImage(id,{tl:{col:j,row:n+1},ext:{width:144,height:96},editAs:'oneCell'});
+          }
+        }
+      }
+      if(n%50===0)await wait(0);
+    }
+    status.textContent='Формирование файла…';
+    const bytes=book?new Uint8Array(await book.xlsx.writeBuffer()):null;
+    if(stopExport)return;
+    if(zip&&bytes)zip.add('Measurements.xlsx',bytes);
+    const blob=zip?zip.finish():new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+    const link=document.createElement('a');
+    link.download='Measurements_'+dateKey(new Date())+(zip?'.zip':'.xlsx');
+    link.href=URL.createObjectURL(blob);link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+    status.textContent='Передано на скачивание · товаров '+items.length+(pictures?' · фото '+items.length*3:'');
+  }catch(error){status.textContent='Ошибка выгрузки. '+error.message}
+  finally{
+    if(stopExport)status.textContent='Выгрузка отменена';
+    exporting=false;
+    $('options').disabled=$('runExport').disabled=false;
+    $('leaveExport').textContent='Закрыть';
+  }
+};
+
+$('unmark').onclick=()=>{chosen.clear();renderList()};
 function renderList(){
   const term=$('query').value.trim(),from=$('since').value,to=$('until').value;
   const invalid=from&&to&&from>to;
-  const items=invalid?[]:catalog.filter(item=>(item.code+identity(item.code)).toLowerCase().includes(term.toLowerCase())&&
+  const items=invalid?[]:catalog.filter(item=>(!$('unlinked').checked||!links.has(item.code))&&(item.code+identity(item.code)).toLowerCase().includes(term.toLowerCase())&&
     (!from||item.day>=from)&&(!to||item.day<=to));
+  filtered=items;selectionCount();
   $('matches').textContent=invalid?'Начальная дата позже конечной.':items.length?'Найдено товаров · '+items.length:'Товары не найдены';
   $('rows').replaceChildren();
   for(const item of items.slice(offset,offset+pageSize)){
     const row=$('rows').insertRow();
+    const box=document.createElement('input');
+    box.type='checkbox';box.checked=chosen.has(item.code);
+    box.setAttribute('aria-label','Выбрать '+item.code);
+    box.onchange=()=>{if(box.checked)chosen.add(item.code);else chosen.delete(item.code);selectionCount()};
+    row.insertCell().append(box);
     for(const text of [item.code,links.get(item.code)?.sku||"—",links.get(item.code)?.name||"—",item.date.toLocaleString('ru-RU'),...item.sizes,item.unit])
       row.insertCell().textContent=text;
     const button=document.createElement('button');
@@ -787,6 +1058,8 @@ $('clearFilters').onclick=()=>{$('filters').reset();filterList();$('query').focu
 $('earlier').onclick=()=>{offset-=pageSize;renderList()};
 $('later').onclick=()=>{offset+=pageSize;renderList()};
 $('browse').onclick=async()=>{
+  chosen.clear();
+  $('listResult').textContent='';$('listFile').value='';
   $('filters').reset();
   catalog=[];filterList();
   $('catalog').showModal();

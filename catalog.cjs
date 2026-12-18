@@ -4,6 +4,7 @@ const assert=require('node:assert/strict');
  const browser=await chromium.launch({executablePath:process.env.CHROME||undefined});
  try{
   const page=await browser.newPage();
+ await page.route('http://localhost/vendor/*.js',r=>r.fulfill({path:new URL(r.request().url()).pathname.slice(1),contentType:'application/javascript'}));
  await page.route('http://localhost/vendor/xlsx.full.min.js',r=>r.fulfill({path:'vendor/xlsx.full.min.js',contentType:'application/javascript'}));
   page.setDefaultTimeout(5000);
   await page.route('http://localhost/',r=>r.fulfill({path:'Camera.html',contentType:'text/html'}));
@@ -83,7 +84,58 @@ const assert=require('node:assert/strict');
   const record=await page.evaluate(()=>productTransaction('0000000000001'));
   assert.deepEqual(record.sizes,['12,35','2','3']);
   assert.deepEqual(record.photos,originals);
+  await page.click('#browse');
+  await page.waitForSelector('#rows input');
+  await page.locator('#rows input').first().check();
+  await page.click('#later');await page.locator('#rows input').last().check();
+  await page.click('#export');
+  await page.locator('#fields8 input').nth(9).check();
+  await page.getByLabel('Миниатюры').check();
+  await page.getByLabel('Имена файлов').check();
+  await page.selectOption('#naming','custom');
+  await page.fill('#pattern','Тест: /{Параметр}');
+  async function download(){
+    const [file]=await Promise.all([page.waitForEvent('download'),page.click('#runExport')]);
+    return require('fs').readFileSync(await file.path());
+  }
+  const {unzipSync}=require('./vendor/fflate.js');
+  const files=unzipSync(await download());
+  assert.equal(Object.keys(files).length,7);
+  const bytes=files['Measurements.xlsx'];
+  const parts=unzipSync(bytes);
+  assert.equal(Object.keys(parts).filter(k=>k.startsWith('xl/media/')&&!k.endsWith('/')).length,6);
+  const sheet=XLSX.read(bytes).Sheets['Замеры'];
+  assert.equal(sheet.A3.v,code);
+  assert.equal(sheet.D3.v,123.5);
+  assert.equal(sheet.J3.v,74.1);
+  for(const row of [2,3])for(const col of ['N','O','P']){
+    const name=decodeURIComponent(sheet[col+row].l.Target);
+    assert(files[name],name);
+  }
+  await page.uncheck('#pictures');await page.uncheck('#bundle');
+  await page.uncheck('#fields8 label:last-child input');
+  await page.selectOption('#scope','filter');
+  const excel=XLSX.read(await download()).Sheets['Замеры'];
+  assert.equal(excel.A28.v,code);
   assert(await page.evaluate(()=>productTransaction('0000000000001').then(p=>dateKey(p.savedAt)==='2020-01-01')));
+  await page.click('#leaveExport');
+  await page.check('#unlinked');
+  assert.match(await page.innerText('#matches'),/26/);
+  await page.click('#catalog summary');
+  await page.selectOption('#listKey','Артикул');
+  await page.setInputFiles('#listFile','Example.xlsx');
+  await page.selectOption('#listKey','ШК');
+  await page.click('#markList');
+  await page.waitForFunction(()=>document.querySelector('#listResult').textContent.includes('Не найдено'));
+  assert.match(await page.innerText('#listResult'),/Не найдено значений · 2/);
+  const list=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(list,XLSX.utils.aoa_to_sheet([['Артикул'],['ax-01']]),'Лист');
+  await page.selectOption('#listKey','Артикул');
+  await page.setInputFiles('#listFile',{name:'sku.xlsx',mimeType:'application/octet-stream',buffer:Buffer.from(XLSX.write(list,{type:'buffer',bookType:'xlsx'}))});
+  await page.click('#markList');
+  await page.waitForFunction(()=>document.querySelector('#listResult').textContent.includes('Отмечено товаров · 1'));
+  await page.click('#export');await page.uncheck('#book');await page.check('#pictures');
+  assert.equal(Object.keys(unzipSync(await download())).length,3);
   console.log('PASS catalog');
  }finally{await browser.close()}
 })();
