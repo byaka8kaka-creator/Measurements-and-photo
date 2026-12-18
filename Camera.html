@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Замеры и фото · 0.3</title>
+<title>Замеры и фото · 0.4</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#101921;color:#eff6fa;font:16px 'Segoe UI',sans-serif}
@@ -44,18 +44,25 @@ h2{margin:0 0 16px}
 #values{margin-bottom:24px}
 #values .row{padding:10px 0;border-bottom:1px solid #33495c}
 #values strong,#progress{color:#65e4c4}
+#count{text-align:center;font-size:64px;color:#65e4c4}
+#measure.review{width:min(980px,95vw)}
+.review #values{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:16px}
+.review #values .row{align-content:start;background:#101921;padding:14px;border-radius:12px}
+#values img{width:100%;object-fit:contain;cursor:zoom-in}
+#zoom{width:94vw;text-align:center}
+#zoom img{max-height:76vh}
 </style>
 <main>
-<header><h1>Замеры и фото <small> / 0.3</small></h1>
+<header><h1>Замеры и фото <small> / 0.4</small></h1>
 <div class="row"><small id="connection">Окно не выбрано</small><button id="back" hidden>Главная</button><button id="settings">Настройки</button></div></header>
 <p id="warning" role="alert"></p>
 <article id="home">
 <strong>РАБОЧЕЕ МЕСТО  /  01</strong>
 <h2>Замеры товара</h2>
-<p>Сканируйте штрихкод и введите три размера. В версии 0.3 замеры можно проверить без камеры. Фотографии и запись товара в базу пока не выполняются.</p>
+<p>Сначала откройте «Проверка камеры», выберите окно и выделите область. Вернитесь на главную для сканирования. После каждого размера программа сделает снимок.</p>
 <div id="summary"></div>
 <div class="row"><button class="primary" id="scan">Сканирование товара →</button><button id="open">Проверка камеры</button></div>
-</article>
+<p><button id="practice">Проверить ввод без камеры</button></p></article>
 <dialog id="measure" aria-labelledby="prompt">
   <small id="progress"></small>
   <h2 id="prompt"></h2>
@@ -63,6 +70,8 @@ h2{margin:0 0 16px}
     <input id="value" aria-labelledby="prompt" aria-describedby="hint invalid" inputmode="numeric">
     <p id="hint"></p>
     <p id="invalid" role="alert"></p>
+    <div id="count" hidden></div>
+    <button type="button" id="reconnect" hidden>Подключить окно заново</button>
     <div id="values"></div>
     <div class="row">
       <button type="button" id="quit">Закрыть</button>
@@ -71,6 +80,7 @@ h2{margin:0 0 16px}
     </div>
   </form>
 </dialog>
+<dialog id="zoom"><img alt="Увеличенный снимок"><form method="dialog"><button>Закрыть фото</button></form></dialog>
 <dialog id="prefs" aria-labelledby="heading">
 <h2 id="heading">Настройки</h2>
 <label>Единицы замеров<select id="unit"><option>мм</option><option>см</option></select></label>
@@ -230,6 +240,11 @@ video.onlostpointercapture=()=>{
 };
 $('reset').onclick=()=>{crop=full;render();remember()};
 function cancel(message){
+  if(job?.product){
+    setBusy(false);
+    $('invalid').textContent=message;
+    field.focus();field.select();
+  }
   job=null; $('clock').textContent='—'; controls();statusText(message);
 }
 function disconnect(){
@@ -273,38 +288,55 @@ function snapshot(){
   if(!data.some((v,i)=>i%4!==3 && v>12))throw Error('Чёрный кадр. Проверьте окно камеры.');
   const date=new Date();
   const stamp=new Date(date-date.getTimezoneOffset()*60000).toISOString().slice(0,-1).replace(/[:.]/g,'-');
+  const url=canvas.toDataURL('image/jpeg',.92);
+  if(!url.startsWith('data:image/jpeg'))throw Error('Не удалось создать JPEG');
+  return {url,stamp,date,w,h};
+}
+function downloadTest({url,stamp,date,w,h}){
   const link=$('save');
-  link.href=canvas.toDataURL('image/jpeg',.92);
+  link.href=url;
   link.download='Camera_'+stamp+'.jpg';
-  document.querySelector('img').src=link.href;
+  $('result').querySelector('img').src=link.href;
   $('result').hidden=false;link.click();
   return 'Снимок готов · '+date.toLocaleTimeString('ru-RU')+' · '+w+' × '+h;
 }
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-$('shoot').onclick=async()=>{
+$('shoot').onclick=()=>capture();
+async function capture(product){
+  const clock=product?$('count'):$('clock');
+  const message=product?text=>{$('hint').textContent=text}:statusText;
   if(job)return cancel('Съёмка отменена');
   const seconds=Number($('timer').value),raw=$('delay').value.trim().replace(',','.');
   if(!valid(seconds,raw)){
-    sound('fail');return statusText('Проверьте таймер и задержку');
+    sound('fail');return message('Проверьте таймер и задержку');
   }
-  const current=job={};
+  const current=job={product};
+  if(product)setBusy(true);
   controls();remember();$('result').hidden=true;
   try{
     if(Object.keys(signals).some(k=>prefs[k])){try{audio??=new AudioContext();audio.resume()}catch{}}
     let previous;
     const end=performance.now()+seconds*1000;
     while(job===current && performance.now()<end){
-      statusText('Происходит съёмка');
-      $('clock').textContent=Math.ceil((end-performance.now())/1000);
-      if(previous!==$('clock').textContent){previous=$('clock').textContent;sound('tick')}
+      message('Происходит съёмка');
+      clock.textContent=Math.ceil((end-performance.now())/1000);
+      if(previous!==clock.textContent){previous=clock.textContent;sound('tick')}
       await wait(20);
     }
     if(job!==current)return;
     sound('mark');
-    $('clock').textContent='0';statusText('Получение изображения с камеры…');
+    clock.textContent='0';message('Получение изображения с камеры…');
     if(Number(raw))await wait(Number(raw)*1000);
     if(job===current){
-      cancel(snapshot());
+      const photo=snapshot();
+      if(product){
+        cancel('');
+        sizes[product.index]=product.value;
+        photos[product.index]=photo;
+        showStep(product.next);
+        return;
+      }
+      cancel(downloadTest(photo));
       await wait(300);
       if(!job&&stream&&$('result').hidden===false)sound('ready');
     }
@@ -312,23 +344,57 @@ $('shoot').onclick=async()=>{
 };
 const dimensions=['Ширина','Высота','Глубина'];
 const field=$('value');
-let step, barcode, sizes;
+let step, barcode, sizes, photos, withPhotos;
+function setBusy(busy){
+  field.disabled=busy;
+  $('prev').disabled=$('next').disabled=busy;
+  $('quit').textContent=busy?'Отменить съёмку':'Закрыть';
+  $('count').hidden=!busy;
+  $('values').hidden=busy;
+  $('invalid').textContent='';
+  $('reconnect').hidden=!!stream;
+  if(!busy)$('hint').textContent='Подтвердите размер для повторной съёмки.';
+}
+function attachPhoto(line,i){
+  const photo=photos[i];
+  const img=new Image();
+  img.src=photo.url;
+  img.alt=dimensions[i];
+  img.onclick=()=>{
+    $('zoom').querySelector('img').src=photo.url;
+    $('zoom').showModal();
+  };
+  const link=document.createElement('a');
+  link.download=barcode+'_'+dimensions[i]+'_'+photo.stamp+'.jpg';
+  link.href=photo.url;
+  link.textContent='JPEG ↓';
+  const retry=document.createElement('button');
+  retry.type='button';
+  retry.textContent='Переснять';
+  retry.onclick=()=>showStep(i+1);
+  line.append(img,retry,link);
+}
 
 function beginProduct(){
   barcode='';
-  sizes=[];
+  photos=[];sizes=[];
   showStep(0);
 }
 
 function showStep(index){
   step=index;
   const review=step===4;
+  $('measure').classList.toggle('review',review&&withPhotos);
+  $('reconnect').hidden=!withPhotos||!!stream||review;
+  $('values').hidden=false;
   const cm=prefs.unit==='см';
   $('progress').textContent=step ? 'ШК '+barcode+(review?'':'   ·   Шаг '+step+' из 3') : 'Новый товар';
   $('prompt').textContent=review?'Проверка замеров':step?dimensions[step-1]+', '+prefs.unit:'Сканирование товара';
   $('hint').textContent=review?'Тест завершён. При переходе к следующему товару данные очистятся.':
     !step?'Отсканируйте 13 цифр или введите их вручную и нажмите Enter.':
     cm?'Введите сантиметры, например 12,05 или 12.05.':'Введите целое число миллиметров.';
+  if(withPhotos&&review)$('hint').textContent='Нажмите на фото для увеличения. Скачайте нужные JPEG до закрытия карточки. База пока не подключена.';
+  if(withPhotos&&step&&!review)$('hint').textContent+=' Enter запускает съёмку.';
   $('invalid').textContent='';
   $('prev').hidden=!step;
   $('next').textContent=review?'Следующий товар':'Далее ↵';
@@ -343,6 +409,7 @@ function showStep(index){
     const number=document.createElement('strong');
     number.textContent=value+' '+prefs.unit;
     line.append(number);
+    if(review&&withPhotos)attachPhoto(line,i);
     $('values').append(line);
   });
   if(review)$('next').focus();
@@ -356,21 +423,41 @@ function rejectInput(message){
   sound('fail');
 }
 
-$('scan').onclick=()=>{
+function launch(camera){
+  withPhotos=camera;
   $('measure').showModal();
   beginProduct();
+}
+$('practice').onclick=()=>launch(false);
+$('scan').onclick=()=>{
+  if(!stream||!video.videoWidth||!valid($('timer').value,$('delay').value)){
+    $('open').click();
+    statusText('Подключите камеру, проверьте таймер и область, затем нажмите «Главная».');
+    return;
+  }
+  launch(true);
 };
-$('quit').onclick=()=>$('measure').close();
+$('reconnect').onclick=async()=>{
+  await $('choose').onclick();
+  $('reconnect').hidden=!!stream;
+  $('invalid').textContent=stream?'Проверьте, что выбрано прежнее окно камеры.':'Окно не подключено';
+  field.focus();field.select();
+};
+$('quit').onclick=()=>job?cancel('Съёмка отменена'):$('measure').close();
+$('measure').oncancel=e=>{
+  if(job){e.preventDefault();cancel('Съёмка отменена')}
+};
 $('prev').onclick=()=>showStep(step-1);
 field.oninput=()=>$('invalid').textContent='';
 $('entry').onsubmit=event=>{
   event.preventDefault();
+  if(job)return;
   if(step===4)return beginProduct();
   const raw=field.value;
   if(step===0){
     if(!/^\d{13}$/.test(raw))
       return rejectInput('ШК должен содержать ровно 13 цифр. Повторите сканирование.');
-    if(raw!==barcode)sizes=[];
+    if(raw!==barcode){sizes=[];photos=[]}
     barcode=raw;
     sound('ready');
   }else{
@@ -379,7 +466,15 @@ $('entry').onsubmit=event=>{
     const format=cm?/^\d+([.,]\d{1,2})?$/:/^\d+$/;
     if(!format.test(raw)||!/[1-9]/.test(raw))
       return rejectInput(cm?'Нужно число больше нуля с точностью до сотых.':'Нужно целое число больше нуля.');
-    sizes[step-1]=raw.replace('.',',').replace(/^0+(?=\d)/,'');
+    const value=raw.replace('.',',').replace(/^0+(?=\d)/,'');
+    if(withPhotos){
+      if(!stream){
+        $('reconnect').hidden=false;
+        return rejectInput('Подключите камеру повторно.');
+      }
+      return capture({index:step-1,value,next:photos.length===3?4:step+1});
+    }
+    sizes[step-1]=value;
   }
   showStep(step+1);
 };
